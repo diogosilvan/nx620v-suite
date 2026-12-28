@@ -30,6 +30,9 @@ const usage = `uso: nx-router <comando>
   stop      encerra
   status    informa se esta rodando
   run       roda em primeiro plano
+  version   mostra a versao
+  install   poe este arquivo no lugar do programa atual e abre (use pelo instalar.py)
+  rollback  volta para a versao anterior
 
 A configuracao fica em config.json, ao lado do programa.`
 
@@ -42,6 +45,10 @@ func main() {
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if os.Args[1] == "version" {
+		fmt.Println(version)
+		return
 	}
 	exe, err := os.Executable()
 	if err == nil {
@@ -72,6 +79,15 @@ func command(name, exe string, st *Store) error {
 		}
 		fmt.Println("rodando na porta", st.Get().Port)
 		return nil
+	case "install", "rollback":
+		if err := stopForSwap(st); err != nil {
+			return err
+		}
+		open := func(exe string) error { return start(exe, st) }
+		if name == "install" {
+			return install(exe, st, open)
+		}
+		return rollback(exe, open)
 	case "run":
 		return run(st, &localShell{bin: "/bin/sh"})
 	}

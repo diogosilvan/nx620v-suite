@@ -1,5 +1,10 @@
 # nx-router
 
+> [!CAUTION]
+> **EXPERIMENTAL, NÃO OFICIAL E SEM GARANTIA. USE POR SUA CONTA E RISCO.**
+> Os autores não assumem nenhuma responsabilidade por danos ao aparelho, perda de garantia, perda de perfis de eSIM, falta de internet ou qualquer outro prejuízo.
+> O programa roda como root no roteador. Se você não sabe desfazer uma configuração errada, não instale.
+
 Painel do NX620v em um binário único, para rodar **dentro do roteador**, sem PC e sem SSH.
 A página é a mesma do projeto (`web/static`), embutida no programa.
 
@@ -9,6 +14,21 @@ Usa cerca de 14 MB de RAM. Os ajustes, o download de eSIM, a API da TP-Link e a 
 | Funciona | Fica no painel do PC |
 |---|---|
 | Visão geral, console AT, eSIM (ler, ativar, renomear, apagar, avisos, baixar perfil), rádio, predefinições, SIM, SMS, Wi-Fi e 160 MHz, ventoinha, hardware, privacidade, logs, terminal, Starlink, gravação, aviso após reiniciar | Speedtest, NetLoad, Anatel, calibração E0 de 160 MHz |
+
+## Instalar ou atualizar
+
+Precisa de Python 3.9 ou mais novo e do programa `ssh`; não há `pip install`. Na raiz do projeto:
+
+```sh
+python nx-router/instalar.py            # instala ou atualiza com a última versão publicada
+python nx-router/instalar.py status     # versão instalada e disponível
+python nx-router/instalar.py voltar     # volta para a versão anterior
+python nx-router/instalar.py remover
+```
+
+Também há `iniciar`, `parar`, `pin`, `--versao 1.2.3-1` e `--arquivo caminho` (binário local, sem internet).
+O script baixa das [releases](https://github.com/diogosilvan/nx620v-suite/releases), confere o SHA-256, envia por SSH e só troca o programa depois de conferir a cópia no roteador.
+Se a versão nova não abrir, a anterior volta. PIN e configurações são mantidos.
 
 ## Compilar (Go 1.27 ou mais novo)
 
@@ -86,6 +106,11 @@ Os testes apontam rotas que faltam e comandos que mudaram; funções novas na p�
 Se o original mudou de versão, atualize `version` em `server.go`.
 
 As versões publicadas usam a tag `nx-router-vX.Y.Z-N`: `X.Y.Z` é a versão do original e `N`, a do porte.
+Para publicar, ajuste `version` e `RELEASE_NOTES.md` e envie a tag; o GitHub testa, compila e cria a pre-release:
+
+```sh
+git tag nx-router-v1.2.3-1 && git push fork nx-router-v1.2.3-1
+```
 
 ## Licença
 

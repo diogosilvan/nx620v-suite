@@ -1,0 +1,43 @@
+name: nx-router release
+
+on:
+  push:
+    tags:
+      - 'nx-router-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nx-router
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: nx-router/go.sum
+      - name: Tag e versão do código precisam ser iguais
+        run: grep -qF "const version = \"${GITHUB_REF_NAME#nx-router-v}\"" server.go
+      - run: go run ./tools/pack
+      - run: go vet . && go test .
+      - run: python3 tools/test_instalar.py
+      - name: Compilar para o NX620v
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm64
+        run: |
+          go build -trimpath -ldflags="-s -w" -o nx-router-linux-arm64 .
+          sha256sum nx-router-linux-arm64
+      - name: Publicar como pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease
+          --title "nx-router ${GITHUB_REF_NAME#nx-router-v} (experimental)"
+          --notes-file RELEASE_NOTES.md
+          nx-router-linux-arm64 LICENSE THIRD_PARTY_LICENSES.txt
