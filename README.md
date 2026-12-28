@@ -1,3 +1,10 @@
+> [!NOTE]
+> **Este é um porte não oficial do [nx620v-suite](https://github.com/londresarthur/nx620v-suite), de londresarthur.**
+> Ele acrescenta o **[nx-router](nx-router/README.md)**: o painel em um binário único, que roda dentro do próprio NX620v, sem PC.
+> É **experimental**: no aparelho, só as leituras e o terminal foram testados. Licença GNU GPL 3.0, a mesma do original.
+>
+> O restante deste README é do projeto original. O branch `main` é uma cópia dele, sem mudanças.
+
 # nx620v-suite
 
 Ferramentas em Python e interface web local para controle de rádio, telemetria, Wi-Fi 6, refrigeração e acesso root no roteador **TP-Link NX620v** (plataforma MediaTek MT6890/T750 + módulo Quectel RG500L-EU + dois rádios MediaTek MT7915).

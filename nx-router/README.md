@@ -71,6 +71,22 @@ Troque `NX_SIM_ADDR` por `NX_FULL_ADDR` para ver todas as abas com respostas gra
 ou por `NX_ESIM_ADDR` para baixar um perfil com chip e operadora simulados.
 O PIN da simulação é `pin-de-teste`.
 
+## Acompanhar o projeto original
+
+O branch `main` é uma cópia do original; o porte fica no branch `nx-router`.
+
+```sh
+git fetch origin                  # origin = londresarthur/nx620v-suite
+git switch main && git merge --ff-only origin/main && git push fork main
+git switch nx-router && git merge main
+```
+
+Depois, em `nx-router`: rode os três geradores da seção de paridade, `go run ./tools/pack` e `go test .`.
+Os testes apontam rotas que faltam e comandos que mudaram; funções novas na página precisam ser portadas à mão.
+Se o original mudou de versão, atualize `version` em `server.go`.
+
+As versões publicadas usam a tag `nx-router-vX.Y.Z-N`: `X.Y.Z` é a versão do original e `N`, a do porte.
+
 ## Licença
 
 O `nx-router` é um porte do backend do [nx620v-suite](https://github.com/londresarthur/nx620v-suite) e segue a mesma licença, **GNU GPL 3.0** ([LICENSE](LICENSE)).
