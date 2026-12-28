@@ -25,7 +25,14 @@ jobs:
       - name: Tag e versão do código precisam ser iguais
         run: grep -qF "const version = \"${GITHUB_REF_NAME#nx-router-v}\"" server.go
       - run: go run ./tools/pack
-      - run: go vet . && go test .
+      - name: Testar
+        run: |
+          go vet .
+          if ! go test . > teste.log 2>&1; then
+            cat teste.log
+            grep -E '^ *--- FAIL|_test\.go:[0-9]+:|^panic|^FAIL' teste.log | cut -c1-400 | head -8 | sed 's/^/::error::/'
+            exit 1
+          fi
       - run: python3 tools/test_instalar.py
       - name: Compilar para o NX620v
         env:
