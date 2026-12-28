@@ -143,7 +143,7 @@ def installed(r: Router) -> Dict[str, Any]:
 [ -x {BIN} ] && echo "versao=$({BIN} version 2>/dev/null)"
 {BIN} status >/dev/null 2>&1 && echo rodando=1
 [ -f {BIN}.old ] && echo anterior=1
-grep -q '"ui_pin": *"[^"]' {DIR}/config.json 2>/dev/null && echo pin=1
+grep -q '"pin": *"[^"]' {DIR}/config.json 2>/dev/null && echo pin=1
 df -P /data | tail -n 1""")
     if "aarch64" not in out or "modem=1" not in out:
         raise Failure("esse aparelho não parece ser um NX620v")
@@ -165,11 +165,13 @@ def ask(question: str, yes: bool) -> bool:
 
 
 def bar(done: int, total: int) -> None:
-    if total:
+    if total and sys.stdout.isatty():
         print(f"\rBaixando… {100 * done // total}%", end="", flush=True)
 
 
 def set_pin(r: Router) -> None:
+    if not sys.stdin.isatty():
+        raise Failure("falta definir o PIN; rode: python nx-router/instalar.py pin")
     print("\nCrie o PIN do painel (mínimo de 6 caracteres). Ele dá acesso total ao roteador.")
     while True:
         pin = getpass.getpass("PIN: ").strip()
@@ -203,6 +205,7 @@ def install(r: Router, a: argparse.Namespace, host: str) -> None:
         print("Nada foi alterado.")
         return
     if not a.arquivo:
+        print("Baixando…")
         data = fetch(rel["url"], MAX_SIZE, bar)
         print()
         if hashlib.sha256(data).hexdigest() != rel["sha256"]:

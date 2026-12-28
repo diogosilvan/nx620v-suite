@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import hashlib
 import io
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -42,12 +43,21 @@ def go(router, releases=None, answers=(), data=ELF, **args):
     out = io.StringIO()
     with mock.patch.object(ins, "latest", lambda w="": ins.choose(releases or [], w)), \
             mock.patch.object(ins, "fetch", lambda *_: data), mock.patch("builtins.input", side_effect=list(answers)), \
+            mock.patch.object(ins.sys, "stdin", mock.Mock(isatty=lambda: True)), \
             mock.patch.object(ins.getpass, "getpass", lambda *_: "123456"), contextlib.redirect_stdout(out):
         ins.install(router, a, "10.0.0.1")
     return out.getvalue()
 
 
 class Tests(unittest.TestCase):
+    def test_reconhece_pin_salvo(self):
+        # A chave procurada no config.json precisa ser a que o programa grava.
+        store = (Path(__file__).resolve().parents[1] / "store.go").read_text(encoding="utf-8")
+        key = re.search(r'PIN\s+string\s+`json:"([^",]+)', store)[1]
+        r = Fake("1.2.3-1")
+        ins.installed(r)
+        self.assertIn(f'"{key}": *', r.log[0])
+
     def test_escolha(self):
         rs = [release("1.2.9-1"), release("1.2.10-1", pre=True), release("1.2.10-2", digest=None), {"tag_name": "v9.9.9", "assets": []},
               release("1.3.0-1", browser_download_url="https://example.com/x"), {**release("2.0.0-1"), "draft": True}]
