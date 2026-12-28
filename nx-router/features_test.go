@@ -337,7 +337,7 @@ func TestTerminal(t *testing.T) {
 			_ = json.Unmarshal(p, &m)
 			seen += "<" + m.Type + ">" + m.Data
 		}
-		seen = ""
+		_, seen, _ = strings.Cut(seen, want) // saida e prompt podem chegar no mesmo quadro
 	}
 	key := func(k string) { b, _ := json.Marshal(M{"type": "input", "data": k}); sendText(c, string(b)) }
 	until("<ready>")
