@@ -38,7 +38,7 @@ func (s *Service) SMSStored() bool {
 			return true
 		}
 	}
-	return s.wifiReady()
+	return s.WifiMode()
 }
 
 // SMS devolve as mensagens recebidas ou enviadas, da mais nova para a mais antiga.

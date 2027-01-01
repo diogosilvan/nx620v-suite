@@ -88,7 +88,7 @@ func TestVolteLeftovers(t *testing.T) {
 func TestVolteMissing(t *testing.T) {
 	s, _, _ := newTest(t, false)
 	setup(t, s)
-	if err := os.Remove(s.bin(volteBin)); err != nil {
+	if err := os.Rename(filepath.Join(s.dir, "bin", allBin), s.bin(phoneBin)); err != nil { // um componente antigo
 		t.Fatal(err)
 	}
 	var u UserError

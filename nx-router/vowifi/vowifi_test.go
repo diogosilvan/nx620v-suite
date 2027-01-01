@@ -133,8 +133,11 @@ func newTest(t *testing.T, crash bool) (*Service, *sim, context.CancelFunc) {
 	s.run = filepath.Join(root, "run")
 	s.t = timing{sms: 500 * time.Millisecond, report: 300 * time.Millisecond, noSIM: 400 * time.Millisecond, poll: 20 * time.Millisecond, quick: 100 * time.Millisecond, net: 300 * time.Millisecond, ims: 30 * time.Millisecond, imsGrace: 400 * time.Millisecond, ready: 5 * time.Second, sim: 50 * time.Millisecond, retry: 100 * time.Millisecond, retryMax: time.Second, stopPhone: time.Second, stop: time.Second, stopVolte: time.Second}
 	s.command = func(name string, args ...string) *exec.Cmd {
+		if name = filepath.Base(name); name == allBin {
+			name, args = args[0], args[1:]
+		}
 		c := exec.Command(os.Args[0], args...)
-		c.Env = append(os.Environ(), "NX_FAKE="+filepath.Base(name))
+		c.Env = append(os.Environ(), "NX_FAKE="+name)
 		if crash {
 			c.Env = append(c.Env, "NX_CRASH=1")
 		}
@@ -146,13 +149,11 @@ func newTest(t *testing.T, crash bool) (*Service, *sim, context.CancelFunc) {
 	return s, chip, cancel
 }
 
-func pack(t *testing.T, p *pkg, change func(map[string]string)) []byte {
+func pack(t *testing.T, change func(map[string]string)) []byte {
 	t.Helper()
-	files := map[string]string{}
-	for _, l := range []map[string]int64{p.programs, texts} {
-		for n := range l {
-			files[n] = "conteudo de " + n + " " + p.part
-		}
+	files := map[string]string{allBin: "programa"}
+	for n := range texts {
+		files[n] = "conteudo de " + n
 	}
 	if change != nil {
 		change(files)
@@ -169,12 +170,12 @@ func pack(t *testing.T, p *pkg, change func(map[string]string)) []byte {
 	return b.Bytes()
 }
 
-func serve(t *testing.T, p *pkg, b []byte) {
+func serve(t *testing.T, s *Service, b []byte) {
 	t.Helper()
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(b) }))
 	t.Cleanup(h.Close)
 	sum := sha256.Sum256(b)
-	p.url, p.sum = h.URL, hex.EncodeToString(sum[:])
+	s.pkg = pkg{h.URL, hex.EncodeToString(sum[:])}
 }
 
 func wait(t *testing.T, what string, ok func() bool) {
@@ -188,12 +189,10 @@ func wait(t *testing.T, what string, ok func() bool) {
 	t.Fatal("nao aconteceu: ", what)
 }
 
-// setup instala os dois pacotes e deixa a linha no VoWiFi.
+// setup instala o componente e deixa a linha no VoWiFi.
 func setup(t *testing.T, s *Service) {
 	t.Helper()
-	for _, p := range s.pkgs {
-		serve(t, p, pack(t, p, nil))
-	}
+	serve(t, s, pack(t, nil))
 	if e := install(t, s, PartWifi); e != "" {
 		t.Fatal(e)
 	}
@@ -202,12 +201,19 @@ func setup(t *testing.T, s *Service) {
 	}
 }
 
+// installing nao abre a pasta dos programas: no Windows, isso impediria a troca dela.
+func installing(s *Service) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.installing
+}
+
 func install(t *testing.T, s *Service, part string) string {
 	t.Helper()
 	if _, err := s.Install(t.Context(), "pt", part, true); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, "fim da instalacao", func() bool { return s.Status(t.Context(), "pt")["installing"] == false })
+	wait(t, "fim da instalacao", func() bool { return !installing(s) })
 	return s.Status(t.Context(), "pt")["install_error"].(string)
 }
 
@@ -217,36 +223,36 @@ func on(v bool) Options { return Options{Enabled: &v} }
 
 func TestInstallRefusesBadPackages(t *testing.T) {
 	s, _, _ := newTest(t, false)
-	base := s.pkgs[0]
 	if _, err := s.Install(t.Context(), "pt", PartPhone, false); err == nil {
 		t.Fatal("instalou sem aceite")
 	}
 	if _, err := s.Configure(t.Context(), "pt", on(true)); err == nil {
 		t.Fatal("ligou sem instalar")
 	}
-	good := pack(t, base, nil)
-	serve(t, base, good)
-	base.sum = strings.Repeat("0", 64)
+	good := pack(t, nil)
+	serve(t, s, good)
+	s.pkg.sum = strings.Repeat("0", 64)
 	if e := install(t, s, PartPhone); !strings.Contains(e, "SHA-256") || s.installed() != "" {
 		t.Fatal(e)
 	}
 	for name, change := range map[string]func(map[string]string){
 		"fora da pasta":   func(f map[string]string) { f["../x"] = "x" },
 		"arquivo extra":   func(f map[string]string) { f["extra"] = "x" },
-		"do outro pacote": func(f map[string]string) { f[engineBin] = "x" },
+		"programa antigo": func(f map[string]string) { f[engineBin] = "x" },
+		"sem o programa":  func(f map[string]string) { delete(f, allBin) },
 		"falta licenca":   func(f map[string]string) { delete(f, "SOURCE.txt") },
 	} {
-		serve(t, base, pack(t, base, change))
+		serve(t, s, pack(t, change))
 		if e := install(t, s, PartPhone); e == "" || s.installed() != "" {
 			t.Fatal(name, e)
 		}
 	}
-	serve(t, base, good)
+	serve(t, s, good)
 	if e := install(t, s, PartPhone); e != "" || s.installed() != s.ver {
 		t.Fatal(e)
 	}
-	serve(t, base, good[:len(good)/2]) // download cortado: o que estava instalado continua
-	base.sum = hex.EncodeToString(make([]byte, 32))
+	serve(t, s, good[:len(good)/2]) // download cortado: o que estava instalado continua
+	s.pkg.sum = hex.EncodeToString(make([]byte, 32))
 	if e := install(t, s, PartPhone); e == "" || s.installed() != s.ver {
 		t.Fatal(e)
 	}

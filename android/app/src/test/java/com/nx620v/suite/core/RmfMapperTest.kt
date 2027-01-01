@@ -176,7 +176,7 @@ class RmfMapperTest {
               "port": 5062,
               "max_call_minutes": 120,
               "restarts": 1,
-              "source_url": "https://github.com/diogosilvan/nx620v-phone",
+              "source_url": "https://github.com/diogosilvan/router-phone",
               "profile": {"id": "p1", "tail": "1234", "name": "TIM", "network": "724-02", "state": "allowed", "active": true},
               "profiles": [{"id": "p1", "tail": "1234", "name": "TIM", "network": "724-02", "state": "allowed", "active": true}],
               "info": {"since": 1700000000, "network": "724-02", "memory_kb": 18432},

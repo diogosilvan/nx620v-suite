@@ -169,7 +169,7 @@ export const VowifiPage: React.FC = () => {
   const [technical, setTechnical] = useState(false);
   const [account, setAccount] = useState<Account | null>(null);
   const [license, setLicense] = useState('');
-  const [dialog, setDialog] = useState<'remove' | 'password' | 'ims' | 'intl' | 'mode' | 'wifi' | 'removeWifi' | null>(null);
+  const [dialog, setDialog] = useState<'remove' | 'password' | 'ims' | 'intl' | 'mode' | null>(null);
   const [purge, setPurge] = useState(false);
 
   const load = useCallback(async () => {
@@ -300,7 +300,6 @@ export const VowifiPage: React.FC = () => {
   const other: Mode = volte ? 'vowifi' : 'volte';
   const installed = !!status.installed;
   const canUpdate = installed && status.outdated;
-  const removingWifi = dialog === 'removeWifi';
   const approve = (id: string, allow: boolean | null, done: string) => void run('/api/vowifi/profile', 'POST', { id, allow }, done);
   const profile = status.profile;
   const label = (p: Profile) => `${p.name || carrier(p.network)} · …${p.tail}`;
@@ -356,23 +355,13 @@ export const VowifiPage: React.FC = () => {
                           <>
                             <Typography variant="body2">{t(`vw.modes.${m}`)}</Typography>
                             <Typography variant="caption" color="text.secondary">
-                              {t(m === 'volte' && !status.volte_ready ? 'vw.volteMissing' : `vw.modeHint.${m}`)}
+                              {t((m === 'volte' ? status.volte_ready : status.wifi_ready) ? `vw.modeHint.${m}` : 'vw.pathMissing')}
                             </Typography>
                           </>
                         }
                       />
                     ))}
                   </RadioGroup>
-                  {!canUpdate && !status.wifi_ready && (
-                    <Button size="small" variant="outlined" sx={{ mt: 1 }} disabled={busy || installing} onClick={() => setDialog('wifi')}>
-                      {t('vw.wifiInstall')}
-                    </Button>
-                  )}
-                  {status.wifi_ready && volte && (
-                    <Button size="small" color="inherit" sx={{ mt: 1 }} disabled={busy || installing} onClick={() => setDialog('removeWifi')}>
-                      {t('vw.wifiRemove')}
-                    </Button>
-                  )}
                 </Box>
                 {profile && (
                   <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
@@ -467,8 +456,8 @@ export const VowifiPage: React.FC = () => {
       {(!installed || canUpdate || installing || status.install_error) && (
         <Card>
           <CardHeader
-            title={canUpdate ? t('vw.updateTitle', { version: status.available }) : t(installed ? 'vw.wifiTitle' : 'vw.installTitle')}
-            subheader={t(status.wifi_ready ? 'vw.updateHint' : installed && !canUpdate ? 'vw.wifiHint' : 'vw.installHint')}
+            title={canUpdate ? t('vw.updateTitle', { version: status.available }) : t('vw.installTitle')}
+            subheader={t(canUpdate ? 'vw.updateHint' : 'vw.installHint')}
           />
           <CardContent>
             <Stack spacing={1.5} alignItems="flex-start">
@@ -786,7 +775,15 @@ export const VowifiPage: React.FC = () => {
 
       <Dialog open={dialog === 'mode'} onClose={() => setDialog(null)}>
         <DialogTitle>{t(`vw.modeTitle.${other}`)}</DialogTitle>
-        <DialogContent>{t(`vw.modeConfirm.${other}`)}</DialogContent>
+        <DialogContent>
+          <Typography variant="body2">{t(`vw.modeConfirm.${other}`)}</Typography>
+          {other === 'vowifi' && (
+            <Typography variant="body2" component="ul" sx={{ mt: 1, mb: 0, pl: 2.5 }}>
+              <li>{t('vw.noticeWifi')}</li>
+              <li>{t('vw.noticeSms')}</li>
+            </Typography>
+          )}
+        </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialog(null)}>{t('vw.cancel')}</Button>
           <Button
@@ -834,40 +831,10 @@ export const VowifiPage: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={dialog === 'wifi'} onClose={() => setDialog(null)}>
-        <DialogTitle>{t('vw.wifiTitle')}</DialogTitle>
+      <Dialog open={dialog === 'remove'} onClose={() => setDialog(null)}>
+        <DialogTitle>{t('vw.remove')}</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" gutterBottom>
-            {t('vw.wifiHint')}
-          </Typography>
-          <Typography variant="body2" component="ul" sx={{ m: 0, pl: 2.5 }}>
-            <li>{t('vw.noticeWifi')}</li>
-            <li>{t('vw.noticeSms')}</li>
-          </Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}>
-            {t('vw.license')}{' '}
-            <Link href={status.source_url} target="_blank" rel="noreferrer">
-              {t('vw.source')}
-            </Link>
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialog(null)}>{t('vw.cancel')}</Button>
-          <Button
-            onClick={() => {
-              setDialog(null);
-              void run('/api/vowifi/install', 'POST', { accept: true, part: 'vowifi' });
-            }}
-          >
-            {t('vw.wifiAccept')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={dialog === 'remove' || removingWifi} onClose={() => setDialog(null)}>
-        <DialogTitle>{t(removingWifi ? 'vw.wifiRemove' : 'vw.remove')}</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2">{t(removingWifi ? 'vw.wifiRemoveConfirm' : 'vw.removeConfirm')}</Typography>
+          <Typography variant="body2">{t('vw.removeConfirm')}</Typography>
           <FormControlLabel control={<Checkbox checked={purge} onChange={(e) => setPurge(e.target.checked)} />} label={t('vw.purge')} />
         </DialogContent>
         <DialogActions>
@@ -876,11 +843,9 @@ export const VowifiPage: React.FC = () => {
             color="error"
             onClick={() => {
               setDialog(null);
-              if (!removingWifi) {
-                setAccount(null);
-                setAccepted(false);
-              }
-              void run(`/api/vowifi?purge=${purge}&part=${removingWifi ? 'vowifi' : 'phone'}`, 'DELETE', undefined, t('vw.removed'));
+              setAccount(null);
+              setAccepted(false);
+              void run(`/api/vowifi?purge=${purge}`, 'DELETE', undefined, t('vw.removed'));
             }}
           >
             {t('vw.remove')}

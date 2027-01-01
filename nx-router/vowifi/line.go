@@ -196,7 +196,8 @@ type child struct {
 }
 
 func (s *Service) spawn(ended chan<- string, name string, args ...string) (*child, error) {
-	c := &child{cmd: s.command(s.bin(name), args...), name: name, gone: make(chan struct{})}
+	path, args := s.program(name, args...)
+	c := &child{cmd: s.command(path, args...), name: name, gone: make(chan struct{})}
 	out := &logWriter{name: name, j: &s.j}
 	c.cmd.Dir, c.cmd.Stdout, c.cmd.Stderr = s.run, out, out
 	c.cmd.Env = append(c.cmd.Environ(), "GOMEMLIMIT=64MiB")

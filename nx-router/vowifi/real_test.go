@@ -13,7 +13,7 @@ import (
 )
 
 // TestRealPrograms confere que os programas de verdade aceitam a configuracao que o painel escreve.
-// NX_VOWIFI_BIN e a pasta com os tres programas compilados para este computador. O chip e simulado, e a
+// NX_VOWIFI_BIN e a pasta com o mdd-phone compilado para este computador. O chip e simulado, e a
 // operadora 001-01 (de teste) nao existe: a linha tem de falhar sem derrubar nada.
 func TestRealPrograms(t *testing.T) {
 	dir := os.Getenv("NX_VOWIFI_BIN")
@@ -27,7 +27,7 @@ func TestRealPrograms(t *testing.T) {
 	s.t.sim = time.Hour
 	s.d.LAN = func() (string, error) { return "127.0.0.1", nil }
 	s.command = func(name string, args ...string) *exec.Cmd {
-		p, _ := filepath.Glob(filepath.Join(dir, filepath.Base(name)+"*"))
+		p, _ := filepath.Glob(filepath.Join(dir, allBin+"*"))
 		return exec.Command(p[0], args...)
 	}
 	setup(t, s)
@@ -57,7 +57,7 @@ func TestRealPrograms(t *testing.T) {
 
 // O programa de VoLTE so roda no roteador. Aqui ele tem de aceitar a configuracao antes de dizer isso.
 func TestRealVolteConfig(t *testing.T) {
-	p, _ := filepath.Glob(filepath.Join(os.Getenv("NX_VOWIFI_BIN"), volteBin+"*"))
+	p, _ := filepath.Glob(filepath.Join(os.Getenv("NX_VOWIFI_BIN"), allBin+"*"))
 	if os.Getenv("NX_VOWIFI_BIN") == "" || len(p) == 0 {
 		t.Skip("NX_VOWIFI_BIN nao definida")
 	}
@@ -66,7 +66,7 @@ func TestRealVolteConfig(t *testing.T) {
 	if err := os.WriteFile(conf, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := exec.Command(p[0], conf).CombinedOutput(); !strings.Contains(string(out), "runs on the router only") {
+	if out, _ := exec.Command(p[0], volteBin, conf).CombinedOutput(); !strings.Contains(string(out), "runs on the router only") {
 		t.Fatal(string(out))
 	}
 }
