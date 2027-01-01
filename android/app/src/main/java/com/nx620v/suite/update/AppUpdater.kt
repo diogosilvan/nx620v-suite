@@ -41,12 +41,65 @@ class AppUpdater(private val context: Context) {
             .header("User-Agent", "nx620v-suite/${BuildConfig.VERSION_NAME}")
             .get()
             .build()
-        val body = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("GitHub API HTTP ${resp.code}")
-            resp.body.string()
-        }
-        val release = parseGitHubReleaseJson(body) ?: return null
+        val release = httpClient.newCall(req).execute().use { resp ->
+            when {
+                resp.isSuccessful -> parseGitHubReleaseJson(resp.body.string())
+                resp.code == 403 || resp.code == 429 -> checkForUpdateViaWebRedirect()
+                else -> error("GitHub API HTTP ${resp.code}")
+            }
+        } ?: return null
         return if (release.versionCode > currentVersionCode) release else null
+    }
+
+    /**
+     * Fallback sem usar api.github.com quando o IPv4 compartilhado (WARP / CGNAT) sofre
+     * rate limit HTTP 403/429: segue o redirect 302 de /releases/latest para descobrir a tag
+     * e monta as URLs diretas do APK e do sidecar .sha256 em github.com/releases/download.
+     */
+    private fun checkForUpdateViaWebRedirect(): UpdateRelease? {
+        val noRedirectClient = httpClient.newBuilder().followRedirects(false).build()
+        val latestUrl = "https://github.com/${BuildConfig.GITHUB_REPO}/releases/latest"
+        val req = Request.Builder()
+            .url(latestUrl)
+            .header("User-Agent", "nx620v-suite/${BuildConfig.VERSION_NAME}")
+            .get()
+            .build()
+        val location = noRedirectClient.newCall(req).execute().use { resp ->
+            if (resp.code !in 300..399) {
+                error("GitHub API rate limit (HTTP 403) e fallback web retornou HTTP ${resp.code}")
+            }
+            resp.header("Location").orEmpty()
+        }
+        val tag = Regex("""/releases/tag/([^/?#]+)$""").find(location)?.groupValues?.get(1)?.trim().orEmpty()
+        val versionCode = parseVersionCode(tag)
+        if (tag.isEmpty() || versionCode <= 0) return null
+
+        val apkName = "nx620v-suite-$tag-release.apk"
+        val apkUrl = "https://github.com/${BuildConfig.GITHUB_REPO}/releases/download/$tag/$apkName"
+        val shaUrl = "$apkUrl.sha256"
+        val apkSize = runCatching {
+            val headReq = Request.Builder()
+                .url(apkUrl)
+                .header("User-Agent", "nx620v-suite/${BuildConfig.VERSION_NAME}")
+                .head()
+                .build()
+            httpClient.newCall(headReq).execute().use { hr ->
+                if (!hr.isSuccessful) -1L else hr.header("Content-Length")?.toLongOrNull() ?: 0L
+            }
+        }.getOrDefault(-1L)
+        if (apkSize < 0L) return null
+
+        return UpdateRelease(
+            versionName = tag.removePrefix("v").removePrefix("V"),
+            versionCode = versionCode,
+            tagName = tag,
+            releaseNotes = "",
+            releaseUrl = "https://github.com/${BuildConfig.GITHUB_REPO}/releases/tag/$tag",
+            apkUrl = apkUrl,
+            apkSize = apkSize,
+            sha256Url = shaUrl,
+            publishedAt = "",
+        )
     }
 
     fun canInstallPackages(): Boolean = appContext.packageManager.canRequestPackageInstalls()

@@ -292,7 +292,7 @@ func parseMeas(raw string) map[string]M {
 
 var carrierKeys = []string{
 	"scs_khz", "rsrp", "rsrq", "sinr", "rssi", "cqi", "ri", "ul_ri", "dl_mod", "dl_mod_name",
-	"ul_mod", "ul_mod_name", "dl_mcs", "ul_mcs", "dl_prb", "tx_pwr",
+	"ul_mod", "ul_mod_name", "dl_mcs", "ul_mcs", "dl_prb", "ul_prb", "tx_pwr", "pusch_tx_pwr", "pucch_tx_pwr",
 }
 
 func modName(v any) any {
@@ -400,11 +400,29 @@ func parseCarriers(rawCA string, meas map[string]M) []M {
 				c["dl_mod_name"], c["ul_mod_name"] = modName(c["dl_mod"]), modName(c["ul_mod"])
 			}
 			c["tx_pwr"] = v.rng(13, -50, 35)
+			c["pucch_tx_pwr"] = v.rng(13, -49, 35)
 			c["cqi"] = v.rng(16, 0, 15)
+			c["pusch_tx_pwr"] = v.rng(16, -49, 35)
 			c["dl_prb"] = v.rng(18, 0, 512)
+			c["ul_prb"] = v.rng(18, 0, 65535)
 			if isNR {
 				c["scs_khz"] = scsKHz(v, band)
 			}
+		} else {
+			if len(v) >= base+13 {
+				c["ri"], c["ul_ri"] = v.rng(base+5, 1, 4), v.rng(base+6, 1, 4)
+				c["ul_mod"], c["dl_mod"] = v.rng(base+7, 0, 4), v.rng(base+8, 0, 4)
+				c["ul_mcs"], c["dl_mcs"] = v.rng(base+11, 0, 31), v.rng(base+12, 0, 31)
+				c["dl_mod_name"], c["ul_mod_name"] = modName(c["dl_mod"]), modName(c["ul_mod"])
+			}
+			c["pucch_tx_pwr"] = v.rng(base+13, -49, 35)
+			c["pusch_tx_pwr"] = v.rng(base+16, -49, 35)
+			if c["pucch_tx_pwr"] != nil {
+				c["tx_pwr"] = c["pucch_tx_pwr"]
+			} else if c["pusch_tx_pwr"] != nil {
+				c["tx_pwr"] = c["pusch_tx_pwr"]
+			}
+			c["ul_prb"] = v.rng(base+18, 0, 65535)
 		}
 		maxPCI := 503
 		if isNR {
@@ -477,7 +495,11 @@ func parseCA(rawCA, rawMeas string) M {
 		if boolean(c["is_pcc"]) || integer(c["dl_state"]) == 2 {
 			active = append(active, c)
 		}
-		isUlAct := integer(c["ul_state"]) == 2
+		ulSt := integer(c["ul_state"])
+		dlSt := integer(c["dl_state"])
+		// No MediaTek T750 (AT+EDMFAPP=6,4), uma LTE SCC com UL CA configurado reporta ul_state=1 (boolean)
+		// e dl_state=2 quando a SCell e ativada pelo MAC CE (alem de ul_prb>0 / pusch_tx_pwr valido).
+		isUlAct := ulSt == 2 || (ulSt == 1 && !boolean(c["is_pcc"]) && (dlSt == 2 || integer(c["ul_prb"]) > 0 || c["pusch_tx_pwr"] != nil))
 		c["ul_active"] = isUlAct
 		if isUlAct {
 			ulActive = append(ulActive, c)

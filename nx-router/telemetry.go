@@ -815,7 +815,7 @@ func parseThrottling(raw, trips string, th M) M {
 
 var ecellFromCar = []string{
 	"dl_bw_mhz", "ul_bw_mhz", "cqi", "ri", "ul_ri", "dl_mod", "dl_mod_name", "ul_mod", "ul_mod_name",
-	"dl_mcs", "ul_mcs", "dl_prb", "tx_pwr", "scs_khz",
+	"dl_mcs", "ul_mcs", "dl_prb", "ul_prb", "tx_pwr", "pusch_tx_pwr", "pucch_tx_pwr", "scs_khz",
 }
 
 // mergeCarriers junta as portadoras de CA com as celulas do AT+ECELL.

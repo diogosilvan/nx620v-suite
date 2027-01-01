@@ -29,16 +29,23 @@ const (
 	mtkCodeCsiRsNR      = 0x9016
 	mtkCodePuschStatsNR = 0x9037
 	mtkCodeRachLTE      = 0x7006
+	mtkCodePucchLTE     = 0x7012
+	mtkCodePuschLTE     = 0x7014
 	mtkCodeRachTryLTE   = 0x7581
 	mtkCodeTimingNR     = 0x9506
 	mtkCodeRachTryNR    = 0x9581
 	mtkCodeMacTaNR      = 0x9584
+	mtkEmWcdmaTasV2     = 201
+	mtkEmWcdmaTxPower   = 202
+	mtkEmWcdmaDchCells  = 500
 	beamPowerWindow     = 4 * time.Second
 	beamTAWindow        = 60 * time.Minute
 )
 
 var beamRecordIDs = []int{
 	mtkCodeRachLTE,
+	mtkCodePucchLTE,
+	mtkCodePuschLTE,
 	mtkCodeServingNR,
 	mtkCodeRachNR,
 	mtkCodePucchNR,
@@ -189,14 +196,27 @@ type BeamformingService struct {
 	cell           *BeamCell
 	ssbs           map[int]BeamSSB
 	csis           []BeamCSI
-	puschSamples   []beamPowerSample
-	pucchSamples   []beamPowerSample
-	lastPusch      *float64
-	lastPuschAt    time.Time
-	lastPucch      *float64
-	lastPucchAt    time.Time
-	lastPathLoss   *int
-	csirsRSRP      *int
+	puschSamples    []beamPowerSample
+	pucchSamples    []beamPowerSample
+	lastPusch       *float64
+	lastPuschAt     time.Time
+	lastPucch       *float64
+	lastPucchAt     time.Time
+	lastPathLoss    *int
+	ltePuschSamples []beamPowerSample
+	ltePucchSamples []beamPowerSample
+	lastLtePusch    *float64
+	lastLtePuschAt  time.Time
+	lastLtePucch    *float64
+	lastLtePucchAt  time.Time
+	lastLtePathLoss *int
+	umtsTxSamples   []beamPowerSample
+	umtsCtrlSamples []beamPowerSample
+	lastUmtsTx      *float64
+	lastUmtsTxAt    time.Time
+	lastUmtsCtrl    *float64
+	lastUmtsCtrlAt  time.Time
+	csirsRSRP       *int
 	csirsSINR      *int
 	inferredPanel  *BeamPanel
 	manualPanel    *BeamPanel
@@ -247,6 +267,7 @@ func NewBeamforming(hub *DiagHub, ratFn func() BeamRatContext) *BeamformingServi
 		taRejected:  map[int]int{},
 	}
 	svc.parser = newMtkStreamParser(svc.onICDRecord)
+	svc.parser.onEM = svc.onEMRecord
 	return svc
 }
 
@@ -276,23 +297,63 @@ func (b *BeamformingService) Stop() {
 }
 
 // TxPowers retorna a potencia real PUSCH e PUCCH (dBm) lida da camada fisica nos ultimos 8s, se disponivel.
-func (b *BeamformingService) TxPowers() (pusch *float64, pucch *float64, pathLoss *int) {
+func (b *BeamformingService) TxPowersByTech(tech string) (dataTx *float64, ctrlTx *float64, pathLoss *int) {
 	now := b.now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.lastPusch != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
-		v := *b.lastPusch
-		pusch = &v
+	switch strings.ToUpper(tech) {
+	case "NR", "5G":
+		if b.lastPusch != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
+			v := *b.lastPusch
+			dataTx = &v
+		}
+		if b.lastPucch != nil && now.Sub(b.lastPucchAt) <= 8*time.Second {
+			v := *b.lastPucch
+			ctrlTx = &v
+		}
+		if b.lastPathLoss != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
+			v := *b.lastPathLoss
+			pathLoss = &v
+		}
+	case "LTE", "4G":
+		if b.lastLtePusch != nil && now.Sub(b.lastLtePuschAt) <= 8*time.Second {
+			v := *b.lastLtePusch
+			dataTx = &v
+		}
+		if b.lastLtePucch != nil && now.Sub(b.lastLtePucchAt) <= 8*time.Second {
+			v := *b.lastLtePucch
+			ctrlTx = &v
+		}
+		if b.lastLtePathLoss != nil && (now.Sub(b.lastLtePuschAt) <= 8*time.Second || now.Sub(b.lastLtePucchAt) <= 8*time.Second) {
+			v := *b.lastLtePathLoss
+			pathLoss = &v
+		}
+	case "UMTS", "WCDMA", "3G":
+		if b.lastUmtsTx != nil && now.Sub(b.lastUmtsTxAt) <= 8*time.Second {
+			v := *b.lastUmtsTx
+			dataTx = &v
+		}
+		if b.lastUmtsCtrl != nil && now.Sub(b.lastUmtsCtrlAt) <= 8*time.Second {
+			v := *b.lastUmtsCtrl
+			ctrlTx = &v
+		}
 	}
-	if b.lastPucch != nil && now.Sub(b.lastPucchAt) <= 8*time.Second {
-		v := *b.lastPucch
-		pucch = &v
+	return dataTx, ctrlTx, pathLoss
+}
+
+func (b *BeamformingService) TxPowers() (pusch *float64, pucch *float64, pathLoss *int) {
+	ratCtx := BeamRatContext{}
+	if b.ratFn != nil {
+		ratCtx = b.ratFn()
 	}
-	if b.lastPathLoss != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
-		v := *b.lastPathLoss
-		pathLoss = &v
+	switch ratCtx.Mode {
+	case "4g":
+		return b.TxPowersByTech("LTE")
+	case "3g":
+		return b.TxPowersByTech("UMTS")
+	default:
+		return b.TxPowersByTech("NR")
 	}
-	return pusch, pucch, pathLoss
 }
 
 // TimingAdvance retorna o TA mais recente valido (NR ou LTE) dentro da janela de retencao.
@@ -635,6 +696,32 @@ func (b *BeamformingService) onICDRecord(code int, body []byte) {
 				v := dbm
 				b.lastPusch = &v
 				b.lastPuschAt = now
+			}
+			b.mu.Unlock()
+		}
+
+	case mtkCodePuschLTE:
+		if cc, dbm, pl, ok := parseMtkLtePusch0x7014(body); ok && cc == 0 {
+			b.mu.Lock()
+			b.ltePuschSamples = appendPowerSample(b.ltePuschSamples, now, dbm)
+			avg := avgPowerSamples(b.ltePuschSamples)
+			b.lastLtePusch = &avg
+			b.lastLtePuschAt = now
+			if pl != nil {
+				b.lastLtePathLoss = pl
+			}
+			b.mu.Unlock()
+		}
+
+	case mtkCodePucchLTE:
+		if cc, dbm, pl, ok := parseMtkLtePucch0x7012(body); ok && cc == 0 {
+			b.mu.Lock()
+			b.ltePucchSamples = appendPowerSample(b.ltePucchSamples, now, dbm)
+			avg := avgPowerSamples(b.ltePucchSamples)
+			b.lastLtePucch = &avg
+			b.lastLtePucchAt = now
+			if pl != nil && b.lastLtePathLoss == nil {
+				b.lastLtePathLoss = pl
 			}
 			b.mu.Unlock()
 		}
@@ -1133,11 +1220,31 @@ func (b *BeamformingService) Snapshot(active bool, panelOpt string) M {
 	}
 
 	var puschOut, pucchOut any
-	if b.lastPusch != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
-		puschOut = math.Round(*b.lastPusch*10) / 10
-	}
-	if b.lastPucch != nil && now.Sub(b.lastPucchAt) <= 8*time.Second {
-		pucchOut = math.Round(*b.lastPucch*10) / 10
+	var pathLossOut *int
+	switch ratCtx.Mode {
+	case "4g":
+		if b.lastLtePusch != nil && now.Sub(b.lastLtePuschAt) <= 8*time.Second {
+			puschOut = math.Round(*b.lastLtePusch*10) / 10
+		}
+		if b.lastLtePucch != nil && now.Sub(b.lastLtePucchAt) <= 8*time.Second {
+			pucchOut = math.Round(*b.lastLtePucch*10) / 10
+		}
+		pathLossOut = b.lastLtePathLoss
+	case "3g":
+		if b.lastUmtsTx != nil && now.Sub(b.lastUmtsTxAt) <= 8*time.Second {
+			puschOut = math.Round(*b.lastUmtsTx*10) / 10
+		}
+		if b.lastUmtsCtrl != nil && now.Sub(b.lastUmtsCtrlAt) <= 8*time.Second {
+			pucchOut = math.Round(*b.lastUmtsCtrl*10) / 10
+		}
+	default:
+		if b.lastPusch != nil && now.Sub(b.lastPuschAt) <= 8*time.Second {
+			puschOut = math.Round(*b.lastPusch*10) / 10
+		}
+		if b.lastPucch != nil && now.Sub(b.lastPucchAt) <= 8*time.Second {
+			pucchOut = math.Round(*b.lastPucch*10) / 10
+		}
+		pathLossOut = b.lastPathLoss
 	}
 
 	criShares := make([]M, 0, len(criCounts))
@@ -1228,7 +1335,7 @@ func (b *BeamformingService) Snapshot(active bool, panelOpt string) M {
 		"csirs_sinr":      b.csirsSINR,
 		"pusch_tx_pwr":    puschOut,
 		"pucch_tx_pwr":    pucchOut,
-		"path_loss_db":    b.lastPathLoss,
+		"path_loss_db":    pathLossOut,
 		"timing_advance":  taValOut,
 		"ta_distance_m":   taDistOut,
 		"ta_source":       taSrcOut,
@@ -1993,10 +2100,140 @@ func parseMtkPuschStats0x9037(body []byte) (float64, bool) {
 	return float64(v), true
 }
 
+// parseMtkLtePusch0x7014 decodifica "EL1 PUSCH Report" (0x7014 v1-v5).
+func parseMtkLtePusch0x7014(body []byte) (int, float64, *int, bool) {
+	if len(body) < 20 {
+		return 0, 0, nil, false
+	}
+	ver := int(body[0])
+	var stride, pwrBit int
+	switch ver {
+	case 1, 2:
+		stride, pwrBit = 160, 160
+	case 3, 4:
+		stride, pwrBit = 192, 160
+	case 5:
+		stride, pwrBit = 176, 144
+	default:
+		return 0, 0, nil, false
+	}
+	cc, ok := bitsLE(body, 17, 3)
+	if !ok {
+		return 0, 0, nil, false
+	}
+	cnt, ok := bitsLE(body, 27, 5)
+	if !ok || cnt <= 0 {
+		return 0, 0, nil, false
+	}
+	var sumPwr float64
+	var nPwr int
+	var plOut *int
+	for k := 0; k < int(cnt) && k < 32; k++ {
+		at := k * stride
+		if v, ok := bitsSignedLE(body, pwrBit+at, 8); ok && v >= -60 && v <= 33 {
+			sumPwr += float64(v)
+			nPwr++
+		}
+		if v, ok := bitsLE(body, 64+at, 8); ok && v >= 30 && v <= 200 {
+			pl := int(v)
+			plOut = &pl
+		}
+	}
+	if nPwr == 0 {
+		return 0, 0, nil, false
+	}
+	return int(cc), sumPwr / float64(nPwr), plOut, true
+}
+
+// parseMtkLtePucch0x7012 decodifica "EL1 PUCCH Power Control" (0x7012 v1-v3).
+func parseMtkLtePucch0x7012(body []byte) (int, float64, *int, bool) {
+	if len(body) < 13 {
+		return 0, 0, nil, false
+	}
+	ver := int(body[0])
+	plBit := 64
+	switch ver {
+	case 1:
+		plBit = 56
+	case 2, 3:
+		plBit = 64
+	default:
+		return 0, 0, nil, false
+	}
+	cc, ok := bitsLE(body, 17, 3)
+	if !ok {
+		return 0, 0, nil, false
+	}
+	v, ok := bitsSignedLE(body, 96, 8)
+	if !ok || v < -60 || v > 33 {
+		return 0, 0, nil, false
+	}
+	var plOut *int
+	if pl, ok := bitsLE(body, plBit, 8); ok && pl >= 30 && pl <= 200 {
+		pv := int(pl)
+		plOut = &pv
+	}
+	return int(cc), float64(v), plOut, true
+}
+
+// parseMtkWcdmaEmTx extrai UE TX Power (total/dados) e DPCCH TX Power (controle) de mensagens EM 3G WCDMA (0x13).
+func parseMtkWcdmaEmTx(emInfo int, body []byte) (ueTx *float64, dpcchTx *float64) {
+	switch emInfo {
+	case mtkEmWcdmaTxPower: // 202: UL1_RFPD_AVG_INFO_IND -> Avg_TX_power (int8 @ 0)
+		if len(body) >= 1 {
+			v := int(int8(body[0]))
+			if v >= -50 && v <= 33 {
+				f := float64(v)
+				ueTx = &f
+			}
+		}
+	case mtkEmWcdmaTasV2: // 201: UL1_TAS_INFO_V2_IND -> dpcch_tx_pwr (int16 LE @ 10)
+		if len(body) >= 12 {
+			v := int(int16(binary.LittleEndian.Uint16(body[10:12])))
+			if v >= -50 && v <= 33 {
+				f := float64(v)
+				dpcchTx = &f
+			}
+		}
+	case mtkEmWcdmaDchCells: // 500: MEME_DCH_UMTS_CELL_INFO_IND -> tx_power (int8 @ 0)
+		if len(body) >= 88 {
+			v := int(int8(body[0]))
+			if v >= -50 && v <= 33 && v != 0 {
+				f := float64(v)
+				ueTx = &f
+			}
+		}
+	}
+	return ueTx, dpcchTx
+}
+
+func (b *BeamformingService) onEMRecord(emInfo int, body []byte) {
+	ueTx, dpcchTx := parseMtkWcdmaEmTx(emInfo, body)
+	if ueTx == nil && dpcchTx == nil {
+		return
+	}
+	now := b.now()
+	b.mu.Lock()
+	if ueTx != nil {
+		b.umtsTxSamples = appendPowerSample(b.umtsTxSamples, now, *ueTx)
+		avg := avgPowerSamples(b.umtsTxSamples)
+		b.lastUmtsTx = &avg
+		b.lastUmtsTxAt = now
+	}
+	if dpcchTx != nil {
+		b.umtsCtrlSamples = appendPowerSample(b.umtsCtrlSamples, now, *dpcchTx)
+		avg := avgPowerSamples(b.umtsCtrlSamples)
+		b.lastUmtsCtrl = &avg
+		b.lastUmtsCtrlAt = now
+	}
+	b.mu.Unlock()
+}
+
 // --- Parser do stream MediaTek 0x10EFCAAC ---
 
 type mtkStreamParser struct {
 	onICD func(code int, body []byte)
+	onEM  func(emInfo int, body []byte)
 
 	head        [16]byte
 	headLen     int
@@ -2137,9 +2374,16 @@ func (p *mtkStreamParser) parseRecords() {
 				code := int(rec[6]) | (int(rec[7]) << 8)
 				if code == mtkCodeServingNR || code == mtkCodeRachNR || code == mtkCodeCsiNR || code == mtkCodeCsiRsNR ||
 					code == mtkCodePuschNR || code == mtkCodePucchNR || code == mtkCodePuschStatsNR ||
-					code == mtkCodeRachLTE || code == mtkCodeRachTryLTE ||
-					code == mtkCodeTimingNR || code == mtkCodeRachTryNR || code == mtkCodeMacTaNR {
+					code == mtkCodeRachLTE || code == mtkCodePucchLTE || code == mtkCodePuschLTE ||
+					code == mtkCodeRachTryLTE || code == mtkCodeTimingNR || code == mtkCodeRachTryNR || code == mtkCodeMacTaNR {
 					p.onICD(code, rec[bodyOff:])
+				}
+			}
+		case 0x13:
+			if ln > 60 && p.onEM != nil {
+				emInfo := int(binary.LittleEndian.Uint32(rec[56:60]))
+				if emInfo == mtkEmWcdmaTasV2 || emInfo == mtkEmWcdmaTxPower || emInfo == mtkEmWcdmaDchCells {
+					p.onEM(emInfo, rec[60:])
 				}
 			}
 		}

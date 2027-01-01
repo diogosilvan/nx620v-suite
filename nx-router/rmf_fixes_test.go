@@ -46,6 +46,40 @@ func TestParseCAUlcaActive(t *testing.T) {
 	}
 }
 
+func TestParseCAUlca4GMediaTekStatesAndTxPower(t *testing.T) {
+	// Em 4G LTE idle no MediaTek T750, LTE SCC 1 tem dl_state=1, ul_state=1 e pusch=-50 (sem TX) -> NAO e UL CA ativo.
+	rawIdle := "+EDMFAPP: 6,4,\"LTE PCC\",3,395,1750,5,5,1,1,1,4,0,2,0,25,-13,4,1,6,0,0,255,255,255,255\n" +
+		"+EDMFAPP: 6,4,\"LTE SCC 1\",1,1,7,395,3350,5,5,0,0,0,0,0,0,0,0,-50,4,1,-50,0,0,255,255,255,255\n"
+	caIdle := parseCA(rawIdle, "")
+	if boolean(caIdle["is_ulca"]) {
+		t.Fatalf("expected is_ulca=false in 4G idle, got %+v", caIdle)
+	}
+	if got := integer(caIdle["pusch_tx_pwr"]); got != 6 {
+		t.Fatalf("expected LTE PCC pusch_tx_pwr=6, got %v", caIdle["pusch_tx_pwr"])
+	}
+	if got := integer(caIdle["pucch_tx_pwr"]); got != -13 {
+		t.Fatalf("expected LTE PCC pucch_tx_pwr=-13, got %v", caIdle["pucch_tx_pwr"])
+	}
+
+	// Sob carga 4G UL CA no MediaTek T750, LTE SCC 1 vai para dl_state=2, ul_state=1 com pusch=20 dBm e ul_prb=63.
+	rawActive := "+EDMFAPP: 6,4,\"LTE PCC\",3,395,1750,5,5,2,1,4,4,32,15,23,24,-15,4,1,10,10058,123,255,255,255,255\n" +
+		"+EDMFAPP: 6,4,\"LTE SCC 1\",2,1,7,395,3350,5,5,1,1,3,2,100,36,21,13,-50,4,1,20,4646,63,255,255,255,255\n"
+	caAct := parseCA(rawActive, "")
+	if !boolean(caAct["is_ulca"]) {
+		t.Fatalf("expected is_ulca=true in 4G active UL CA, got %+v", caAct)
+	}
+	if got := str(caAct["ul_combo"]); got != "B3+B7" {
+		t.Fatalf("expected ul_combo B3+B7, got %q", got)
+	}
+	if got, _ := toFloat(caAct["active_ul_bw_mhz"]); got != 40 {
+		t.Fatalf("expected active_ul_bw_mhz=40, got %v", caAct["active_ul_bw_mhz"])
+	}
+	cs, _ := caAct["carriers"].([]M)
+	if len(cs) != 2 || integer(cs[1]["pusch_tx_pwr"]) != 20 || cs[1]["pucch_tx_pwr"] != nil {
+		t.Fatalf("expected LTE SCC 1 pusch=20 pucch=nil, got %+v", cs[1])
+	}
+}
+
 func TestReadPowerTelemetrySysfs(t *testing.T) {
 	root := t.TempDir()
 	iio := filepath.Join(root, "bus", "iio", "devices", "iio_device0")

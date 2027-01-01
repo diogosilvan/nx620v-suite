@@ -142,3 +142,38 @@ func TestVersionComparison(t *testing.T) {
 		t.Fatalf("unexpected version ordering: a=%v b=%v c=%v", a, b, c)
 	}
 }
+
+func TestUpdaterFallbackOn403RateLimit(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(filepath.Join(dir, "cfg.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeHash := strings.Repeat("a", 64)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/repos/"):
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
+			http.Redirect(w, r, srv.URL+"/"+defaultUpdateRepo+"/releases/tag/v9.9.9", http.StatusFound)
+		case strings.HasSuffix(r.URL.Path, "/SHA256SUMS.txt"):
+			_, _ = w.Write([]byte(fakeHash + "  " + updateAssetName + "\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	u := NewUpdater(st, dir, nil, nil, nil)
+	u.apiBase = srv.URL
+	u.webBase = srv.URL
+	got, err := u.Check(context.Background())
+	if err != nil {
+		t.Fatalf("Check fallback 403 failed: %v", err)
+	}
+	if !got.UpdateAvailable || got.LatestVersion != "9.9.9" || got.ExpectedSHA256 != fakeHash {
+		t.Fatalf("unexpected fallback status: %+v", got)
+	}
+}

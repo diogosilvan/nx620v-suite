@@ -182,7 +182,21 @@ fun AnatelScreen(
 
     val mapView = remember {
         MapLibre.getInstance(context)
-        MapView(context).apply { onCreate(null) }
+        MapView(context).apply {
+            onCreate(null)
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE,
+                    android.view.MotionEvent.ACTION_POINTER_DOWN,
+                    -> v.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL,
+                    -> v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+        }
     }
 
     LaunchedEffect(state.connected) {
@@ -243,6 +257,12 @@ fun AnatelScreen(
             map.uiSettings.isLogoEnabled = false
             map.uiSettings.isAttributionEnabled = false
             map.uiSettings.isCompassEnabled = false
+            map.uiSettings.isScrollGesturesEnabled = true
+            map.uiSettings.isZoomGesturesEnabled = true
+            map.uiSettings.isDoubleTapGesturesEnabled = true
+            map.uiSettings.isQuickZoomGesturesEnabled = true
+            map.uiSettings.isRotateGesturesEnabled = false
+            map.uiSettings.isTiltGesturesEnabled = false
 
             map.addOnCameraIdleListener {
                 reloadTrigger++

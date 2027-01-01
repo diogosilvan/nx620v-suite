@@ -4,6 +4,21 @@ Registro de todas as alterações relevantes do projeto **nx620v-suite**, organi
 
 ---
 
+## v2.2.2 (2027-01-01) — Gestos do Mapa Anatel no Android, UL CA 4G Real, TxP 5G/4G/3G e Fallback Anti-403 do GitHub
+
+### App Android (`android/`)
+- **Correção de gestos no Mapa Anatel (`MainActivity.kt`, `AnatelScreen.kt`):** desabilita o gesto de arrasto do `ModalNavigationDrawer` enquanto o Mapa Anatel está aberto (mantendo o botão de menu e o fechamento por arrasto quando aberto) e adiciona `requestDisallowInterceptTouchEvent` no `MapView`, eliminando a interceptação acidental do menu lateral e o arrasto travado.
+- **Fallback automático anti-403 na atualização via GitHub (`AppUpdater.kt`, `OfflineBootstrapHelper.kt`):** quando `api.github.com` retorna HTTP `403`/`429` (comum atrás de IPv4 compartilhado em Cloudflare WARP ou CGNAT), resolve a última tag via redirect web (`/releases/latest`) e baixa APK/binário + SHA-256 diretamente de `github.com/releases/download`, preservando verificação de integridade e assinatura.
+
+### Rádio, UL CA 4G & Potência TX 5G/4G/3G (`nx-router/`, `web/`, `android/`)
+- **Detecção real de UL CA 4G (`parse.go`):** passa a ler os campos estendidos das `LTE SCC` em `AT+EDMFAPP=6,4` (`ul_prb`, `pusch_tx_pwr`, `pucch_tx_pwr`, MCS/modulação) e reconhece UL CA 4G ativo quando `ul_state == 1` com a SCell ativada (`dl_state == 2`, `ul_prb > 0` ou `pusch_tx_pwr` válido), sem falsos positivos em idle.
+- **Potência TX separada por canal em 5G, 4G e 3G (`parse.go`, `beamforming.go`, `server.go`, `telemetry.go`, Web & Android):**
+  - Extrai **PUSCH TX** (`idx[16]`) e **PUCCH TX** (`idx[13]`) diretamente de `AT+EDMFAPP=6,4` para todas as portadoras 5G NR e 4G LTE (sempre ativo, 0% CPU extra).
+  - Adiciona decodificação ICD Camada 1 para **4G LTE** (`0x7014` `EL1 PUSCH Report` + Path Loss e `0x7012` `EL1 PUCCH Power Control`) e EM `0x13` para **3G WCDMA/UMTS** (`em_info 202` **UE TX Power**, `em_info 201` **DPCCH TX Power** e `em_info 500`), exibindo os rótulos correspondentes (`PUSCH/PUCCH` em 5G/4G e `UE TX/DPCCH` em 3G).
+- **Fallback anti-403 no atualizador embarcado (`updater.go`):** mesmo fallback via redirect web em `nx-router` quando `api.github.com` sofre rate limit `403`/`429`.
+
+---
+
 ## v2.2.1 (2027-01-01) — Correção de Blackhole IPv6 no WireGuard/WARP, Handover CLAT e Novo Mapa Anatel Vetorial + Timing Advance (TA)
 
 ### WireGuard, Cloudflare WARP & CLAT (`nx-router/`, `web/`, `android/`)

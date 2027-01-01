@@ -32,7 +32,7 @@ import (
 //go:embed all:web
 var webFS embed.FS
 
-const version = "2.2.1"
+const version = "2.2.2"
 
 const masked = "••••"
 
@@ -203,6 +203,8 @@ func (s *Server) beamRatContext() BeamRatContext {
 		return BeamRatContext{Mode: "5g_sa", HasNR: true, SCSKhz: scsKhz, PCI: pci, ARFCN: arfcn}
 	case rat == 7 || strings.Contains(badge, "4G") || strings.Contains(badge, "LTE"):
 		return BeamRatContext{Mode: "4g", HasNR: false, Is4G: true, SCSKhz: scsKhz, PCI: pci, ARFCN: arfcn}
+	case in(rat, 2, 4, 5, 6) || strings.Contains(badge, "3G") || strings.Contains(badge, "UMTS") || strings.Contains(badge, "HSPA"):
+		return BeamRatContext{Mode: "3g", HasNR: false, SCSKhz: scsKhz, PCI: pci, ARFCN: arfcn}
 	default:
 		return BeamRatContext{Mode: "other", HasNR: nrCnt > 0, SCSKhz: scsKhz, PCI: pci, ARFCN: arfcn}
 	}
@@ -879,42 +881,74 @@ func (s *Server) collectWithOpts(sc Scope, needPayload bool) (json.RawMessage, e
 		s.hwHist.SampleSysfs(w5c, rpm)
 	}
 	if s.beam != nil {
-		if pusch, pucch, pl := s.beam.TxPowers(); pusch != nil || pucch != nil {
-			if ca, ok := tel["ca"].(M); ok {
-				if pusch != nil {
-					v := math.Round(*pusch*10) / 10
-					ca["pusch_tx_pwr"] = v
-				}
-				if pucch != nil {
-					v := math.Round(*pucch*10) / 10
-					ca["pucch_tx_pwr"] = v
-				}
-				if pl != nil {
-					ca["path_loss_db"] = *pl
-				}
-				if cs, ok := ca["carriers"].([]M); ok {
-					for _, c := range cs {
-						if str(c["tech"]) == "NR" && boolean(c["is_pcc"]) {
-							if pusch != nil {
-								c["pusch_tx_pwr"] = math.Round(*pusch*10) / 10
-							}
-							if pucch != nil {
-								c["pucch_tx_pwr"] = math.Round(*pucch*10) / 10
-							}
-						}
+		nrPusch, nrPucch, nrPl := s.beam.TxPowersByTech("NR")
+		ltePusch, ltePucch, ltePl := s.beam.TxPowersByTech("LTE")
+		umtsTx, umtsDpcch, _ := s.beam.TxPowersByTech("UMTS")
+
+		if ca, ok := tel["ca"].(M); ok {
+			refTech := str(ca["rf_tech"])
+			var refData, refCtrl *float64
+			var refPl *int
+			switch refTech {
+			case "NR":
+				refData, refCtrl, refPl = nrPusch, nrPucch, nrPl
+			case "LTE":
+				refData, refCtrl, refPl = ltePusch, ltePucch, ltePl
+			case "UMTS":
+				refData, refCtrl = umtsTx, umtsDpcch
+			}
+			if refData != nil {
+				ca["pusch_tx_pwr"] = math.Round(*refData*10) / 10
+			}
+			if refCtrl != nil {
+				ca["pucch_tx_pwr"] = math.Round(*refCtrl*10) / 10
+			}
+			if refPl != nil {
+				ca["path_loss_db"] = *refPl
+			}
+			if cs, ok := ca["carriers"].([]M); ok {
+				for _, c := range cs {
+					if !boolean(c["is_pcc"]) {
+						continue
+					}
+					var dP, cP *float64
+					switch str(c["tech"]) {
+					case "NR":
+						dP, cP = nrPusch, nrPucch
+					case "LTE":
+						dP, cP = ltePusch, ltePucch
+					case "UMTS":
+						dP, cP = umtsTx, umtsDpcch
+					}
+					if dP != nil {
+						c["pusch_tx_pwr"] = math.Round(*dP*10) / 10
+					}
+					if cP != nil {
+						c["pucch_tx_pwr"] = math.Round(*cP*10) / 10
 					}
 				}
 			}
-			if cells, ok := tel["cells"].([]M); ok {
-				for _, c := range cells {
-					if boolean(c["is_serving"]) && (strings.Contains(strings.ToUpper(str(c["rat_name"])), "5G") || strings.Contains(strings.ToUpper(str(c["rat_name"])), "NR")) {
-						if pusch != nil {
-							c["pusch_tx_pwr"] = math.Round(*pusch*10) / 10
-						}
-						if pucch != nil {
-							c["pucch_tx_pwr"] = math.Round(*pucch*10) / 10
-						}
-					}
+		}
+		if cells, ok := tel["cells"].([]M); ok {
+			for _, c := range cells {
+				if !boolean(c["is_serving"]) || boolean(c["is_scc"]) {
+					continue
+				}
+				rn := strings.ToUpper(str(c["rat_name"]))
+				var dP, cP *float64
+				switch {
+				case strings.Contains(rn, "5G") || strings.Contains(rn, "NR"):
+					dP, cP = nrPusch, nrPucch
+				case strings.Contains(rn, "4G") || strings.Contains(rn, "LTE"):
+					dP, cP = ltePusch, ltePucch
+				case strings.Contains(rn, "3G") || strings.Contains(rn, "WCDMA") || strings.Contains(rn, "UMTS") || strings.Contains(rn, "HSPA"):
+					dP, cP = umtsTx, umtsDpcch
+				}
+				if dP != nil {
+					c["pusch_tx_pwr"] = math.Round(*dP*10) / 10
+				}
+				if cP != nil {
+					c["pucch_tx_pwr"] = math.Round(*cP*10) / 10
 				}
 			}
 		}

@@ -75,6 +75,7 @@ type Updater struct {
 	sh        Runner
 	httpCli   *http.Client
 	apiBase   string // padrão https://api.github.com (sobrescrito em testes)
+	webBase   string // padrão https://github.com (fallback sem rate limit quando API retorna 403/429)
 	busyCheck func() string
 	onChange  func(reason string)
 	spawnSwap func(cmd string) error
@@ -90,6 +91,7 @@ func NewUpdater(st *Store, baseDir string, sh Runner, busyCheck func() string, o
 		sh:        sh,
 		httpCli:   &http.Client{Timeout: 25 * time.Second},
 		apiBase:   "https://api.github.com",
+		webBase:   "https://github.com",
 		busyCheck: busyCheck,
 		onChange:  onChange,
 	}
@@ -257,17 +259,26 @@ func (u *Updater) Check(ctx context.Context) (UpdateStatus, error) {
 		return u.failCheck(fmt.Errorf("falha ao consultar GitHub Releases: %w", err))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return u.failCheck(fmt.Errorf("GitHub API retornou HTTP %d", resp.StatusCode))
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return u.failCheck(err)
-	}
 
 	var releases []ghRelease
-	if err := json.Unmarshal(raw, &releases); err != nil {
-		return u.failCheck(fmt.Errorf("JSON de releases invalido: %w", err))
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		rel, fbErr := u.checkViaWebRedirect(ctx)
+		if fbErr != nil {
+			return u.failCheck(fmt.Errorf("GitHub API retornou HTTP %d (fallback web: %v)", resp.StatusCode, fbErr))
+		}
+		if rel != nil {
+			releases = []ghRelease{*rel}
+		}
+	} else if resp.StatusCode != http.StatusOK {
+		return u.failCheck(fmt.Errorf("GitHub API retornou HTTP %d", resp.StatusCode))
+	} else {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			return u.failCheck(err)
+		}
+		if err := json.Unmarshal(raw, &releases); err != nil {
+			return u.failCheck(fmt.Errorf("JSON de releases invalido: %w", err))
+		}
 	}
 
 	curTuple, _, _ := parseVersionTuple(version)
@@ -356,6 +367,56 @@ func (u *Updater) Check(ctx context.Context) (UpdateStatus, error) {
 		u.onChange("updater")
 	}
 	return st, nil
+}
+
+// checkViaWebRedirect descobre a tag mais recente via redirect 302 de /releases/latest
+// quando api.github.com responde 403/429 (ex.: IPv4 compartilhado em WARP ou CGNAT).
+func (u *Updater) checkViaWebRedirect(ctx context.Context) (*ghRelease, error) {
+	wb := strings.TrimRight(u.webBase, "/")
+	if wb == "" {
+		wb = "https://github.com"
+	}
+	repo := u.repo()
+	latestURL := wb + "/" + repo + "/releases/latest"
+	noRedir := *u.httpCli
+	noRedir.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "nx-router/"+version)
+	resp, err := noRedir.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	loc := strings.TrimSpace(resp.Header.Get("Location"))
+	idx := strings.LastIndex(loc, "/releases/tag/")
+	if idx < 0 {
+		return nil, fmt.Errorf("redirect sem tag: %q", loc)
+	}
+	tag := loc[idx+len("/releases/tag/"):]
+	if cut := strings.IndexAny(tag, "?#"); cut >= 0 {
+		tag = tag[:cut]
+	}
+	tag = strings.TrimSpace(tag)
+	if _, _, ok := parseVersionTuple(tag); !ok {
+		return nil, fmt.Errorf("tag invalida: %q", tag)
+	}
+	dlBase := wb + "/" + repo + "/releases/download/" + tag + "/"
+	return &ghRelease{
+		TagName: tag,
+		HTMLURL: wb + "/" + repo + "/releases/tag/" + tag,
+		Assets: []ghAsset{
+			{Name: updateAssetName, BrowserDownloadURL: dlBase + updateAssetName},
+			{Name: "SHA256SUMS.txt", BrowserDownloadURL: dlBase + "SHA256SUMS.txt"},
+		},
+	}, nil
 }
 
 func (u *Updater) failCheck(err error) (UpdateStatus, error) {

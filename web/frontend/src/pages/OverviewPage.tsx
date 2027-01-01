@@ -154,14 +154,17 @@ export const OverviewPage: React.FC = () => {
     if (ca?.dl_mcs != null || ca?.ul_mcs != null) parts.push(`MCS ${ca.dl_mcs ?? '-'}/${ca.ul_mcs ?? '-'}`);
     if (ca?.dl_prb != null) parts.push(`PRB ${ca.dl_prb}`);
     if (ca?.scs_khz) parts.push(`SCS ${ca.scs_khz} kHz`);
-    if (ca?.pusch_tx_pwr != null) parts.push(`PUSCH ${ca.pusch_tx_pwr} dBm`);
+    const is3gCa = ca?.rf_tech === 'UMTS' || is3gServing;
+    const dataTxLbl = is3gCa ? 'UE TX' : 'PUSCH';
+    const ctrlTxLbl = is3gCa ? 'DPCCH' : 'PUCCH';
+    if (ca?.pusch_tx_pwr != null) parts.push(`${dataTxLbl} ${ca.pusch_tx_pwr} dBm`);
     if (ca?.pucch_tx_pwr != null) {
-      parts.push(`PUCCH ${ca.pucch_tx_pwr} dBm`);
+      parts.push(`${ctrlTxLbl} ${ca.pucch_tx_pwr} dBm`);
     } else if (ca?.tx_pwr != null) {
-      parts.push(`${ca?.pusch_tx_pwr != null ? 'PUCCH' : 'TX'} ${ca.tx_pwr} dBm`);
+      parts.push(`${ca?.pusch_tx_pwr != null ? ctrlTxLbl : 'TX'} ${ca.tx_pwr} dBm`);
     }
     return parts.length ? parts.join(' · ') : undefined;
-  }, [ca, wc]);
+  }, [ca, wc, is3gServing]);
 
   const liveRankDist = useMemo<RankDistribution>(() => {
     const n = rfStats.rankSamples;
@@ -1164,17 +1167,22 @@ export const OverviewPage: React.FC = () => {
                         {cqiPrbText}
                       </TableCell>
                       <TableCell sx={{ fontFamily: theme.m3.monoFont, whiteSpace: 'nowrap' }}>
-                        {c.pusch_tx_pwr != null ? (
-                          <Tooltip title={`PUSCH (dados): ${c.pusch_tx_pwr} dBm · PUCCH/Controle: ${c.pucch_tx_pwr ?? c.tx_pwr ?? '--'} dBm`}>
-                            <span>
-                              P {c.pusch_tx_pwr} / C {c.pucch_tx_pwr ?? c.tx_pwr ?? '-'}
-                            </span>
-                          </Tooltip>
-                        ) : c.tx_pwr != null ? (
-                          `${c.tx_pwr}`
-                        ) : (
-                          '-'
-                        )}
+                        {(() => {
+                          const cellIs3g = /3G|UMTS|WCDMA|HSPA/i.test(c.rat_name || '') || [2, 4, 5, 6].includes(Number(c.rat));
+                          const dLbl = cellIs3g ? 'UE TX' : 'PUSCH';
+                          const cLbl = cellIs3g ? 'DPCCH' : 'PUCCH';
+                          const ctrlVal = c.pucch_tx_pwr ?? c.tx_pwr;
+                          if (c.pusch_tx_pwr != null || c.pucch_tx_pwr != null) {
+                            return (
+                              <Tooltip title={`${dLbl} (${cellIs3g ? 'total/dados' : 'dados'}): ${c.pusch_tx_pwr ?? '--'} dBm · ${cLbl} (controle): ${ctrlVal ?? '--'} dBm`}>
+                                <span>
+                                  {cellIs3g ? 'TX' : 'P'} {c.pusch_tx_pwr ?? '-'} / {cellIs3g ? 'D' : 'C'} {ctrlVal ?? '-'}
+                                </span>
+                              </Tooltip>
+                            );
+                          }
+                          return c.tx_pwr != null ? `${c.tx_pwr}` : '-';
+                        })()}
                       </TableCell>
                     </TableRow>
                   );

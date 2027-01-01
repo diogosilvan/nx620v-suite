@@ -297,3 +297,50 @@ func TestParseMtkTimingAdvance(t *testing.T) {
 		t.Fatalf("0x7581 v1 inesperado: ta=%d pci=%d earfcn=%d ok=%v", tv, pci, earfcn, ok)
 	}
 }
+
+func TestBeamformingLteAndWcdmaTxPower(t *testing.T) {
+	// 0x7014 v5 (EL1 PUSCH Report): cc=0@17+3, count=1@27+5, PathLoss=112@64+8, Power=19@144+8
+	b7014 := make([]byte, 24)
+	b7014[0] = 5
+	putBitsLE(b7014, 17, 3, 0)
+	putBitsLE(b7014, 27, 5, 1)
+	putBitsLE(b7014, 64, 8, 112)
+	putBitsLE(b7014, 144, 8, 19)
+	cc, dbm, pl, ok := parseMtkLtePusch0x7014(b7014)
+	if !ok || cc != 0 || dbm != 19 || pl == nil || *pl != 112 {
+		t.Fatalf("0x7014 v5 inesperado: cc=%d dbm=%.1f pl=%v ok=%v", cc, dbm, pl, ok)
+	}
+
+	// 0x7012 v2 (EL1 PUCCH Power Control): cc=0@17+3, PathLoss=110@64+8, Power=-12@96+8
+	b7012 := make([]byte, 16)
+	b7012[0] = 2
+	putBitsLE(b7012, 17, 3, 0)
+	putBitsLE(b7012, 64, 8, 110)
+	neg12 := int8(-12)
+	b7012[12] = byte(neg12)
+	cc2, dbm2, pl2, ok2 := parseMtkLtePucch0x7012(b7012)
+	if !ok2 || cc2 != 0 || dbm2 != -12 || pl2 == nil || *pl2 != 110 {
+		t.Fatalf("0x7012 v2 inesperado: cc=%d dbm=%.1f pl=%v ok=%v", cc2, dbm2, pl2, ok2)
+	}
+
+	// 3G WCDMA EM 202 (Avg_TX_power = 15 dBm) e EM 201 (dpcch_tx_pwr = -8 dBm)
+	svc := NewBeamforming(nil, func() BeamRatContext { return BeamRatContext{Mode: "3g"} })
+	svc.onICDRecord(mtkCodePuschLTE, b7014)
+	svc.onICDRecord(mtkCodePucchLTE, b7012)
+	svc.onEMRecord(mtkEmWcdmaTxPower, []byte{15})
+	em201 := make([]byte, 32)
+	neg8 := int16(-8)
+	u8 := uint16(neg8)
+	em201[10] = byte(u8 & 0xFF)
+	em201[11] = byte((u8 >> 8) & 0xFF)
+	svc.onEMRecord(mtkEmWcdmaTasV2, em201)
+
+	lteP, lteC, ltePl := svc.TxPowersByTech("LTE")
+	if lteP == nil || *lteP != 19 || lteC == nil || *lteC != -12 || ltePl == nil || *ltePl != 112 {
+		t.Fatalf("LTE TxPowers inesperado: pusch=%v pucch=%v pl=%v", lteP, lteC, ltePl)
+	}
+	uTx, uCtrl, _ := svc.TxPowers() // Mode == "3g"
+	if uTx == nil || *uTx != 15 || uCtrl == nil || *uCtrl != -8 {
+		t.Fatalf("3G WCDMA TxPowers inesperado: ueTx=%v dpcch=%v", uTx, uCtrl)
+	}
+}

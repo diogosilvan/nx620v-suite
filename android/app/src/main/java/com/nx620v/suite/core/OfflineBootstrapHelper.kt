@@ -204,12 +204,15 @@ object OfflineBootstrapHelper {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "NX620v-Suite-Android/${BuildConfig.VERSION_NAME}")
             .build()
-        val rels: JsonArray = httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("GitHub Releases retornou HTTP ${resp.code}.")
+        val rels: JsonArray? = httpClient.newCall(req).execute().use { resp ->
+            when {
+                resp.isSuccessful -> {
+                    val text = resp.body?.string().orEmpty()
+                    json.parseToJsonElement(text).jsonArray
+                }
+                resp.code == 403 || resp.code == 429 -> null
+                else -> throw IllegalStateException("GitHub Releases retornou HTTP ${resp.code}.")
             }
-            val text = resp.body?.string().orEmpty()
-            json.parseToJsonElement(text).jsonArray
         }
 
         var bestTuple: IntArray? = null
@@ -218,7 +221,30 @@ object OfflineBootstrapHelper {
         var bestDigest = ""
         var bestSumsUrl = ""
 
-        for (el in rels) {
+        if (rels == null) {
+            onStatus("API do GitHub limitada (403); consultando release direta via web...")
+            val noRedirect = httpClient.newBuilder().followRedirects(false).build()
+            val loc = noRedirect.newCall(
+                Request.Builder()
+                    .url("https://github.com/$repo/releases/latest")
+                    .header("User-Agent", "NX620v-Suite-Android/${BuildConfig.VERSION_NAME}")
+                    .build(),
+            ).execute().use { r ->
+                if (r.code !in 300..399) {
+                    throw IllegalStateException("GitHub API limitada (HTTP 403) e fallback web retornou HTTP ${r.code}.")
+                }
+                r.header("Location").orEmpty()
+            }
+            val tag = Regex("""/releases/tag/([^/?#]+)$""").find(loc)?.groupValues?.get(1)?.trim().orEmpty()
+            val parsed = parseVersionTuple(tag)
+                ?: throw IllegalStateException("Não foi possível identificar a tag da última release em $repo.")
+            bestTuple = parsed.first
+            bestVer = parsed.second
+            bestBinUrl = "https://github.com/$repo/releases/download/$tag/$ROUTER_ASSET_NAME"
+            bestSumsUrl = "https://github.com/$repo/releases/download/$tag/SHA256SUMS.txt"
+        }
+
+        for (el in rels.orEmpty()) {
             val r = el as? JsonObject ?: continue
             if ((r["draft"] as? JsonPrimitive)?.booleanOrNull == true) continue
             val tag = (r["tag_name"] as? JsonPrimitive)?.contentOrNull.orEmpty()

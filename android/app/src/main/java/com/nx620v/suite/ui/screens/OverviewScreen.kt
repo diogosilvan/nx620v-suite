@@ -735,12 +735,14 @@ fun OverviewScreen(
                         }
                         ca.cqi?.let { StatusPill("CQI $it", MaterialTheme.colorScheme.onSurfaceVariant) }
                         ca.dlPrb?.let { StatusPill("PRB $it", MaterialTheme.colorScheme.onSurfaceVariant) }
-                        ca.puschTxPwr?.let { StatusPill("PUSCH ${String.format(Locale.US, "%.1f", it)} dBm", MaterialTheme.colorScheme.secondary) }
+                        val dataTxLbl = if (is3g) "UE TX" else "PUSCH"
+                        val ctrlTxLbl = if (is3g) "DPCCH" else "PUCCH"
+                        ca.puschTxPwr?.let { StatusPill("$dataTxLbl ${String.format(Locale.US, "%.1f", it)} dBm", MaterialTheme.colorScheme.secondary) }
                         if (ca.pucchTxPwr != null) {
-                            StatusPill("PUCCH ${String.format(Locale.US, "%.1f", ca.pucchTxPwr)} dBm", MaterialTheme.colorScheme.onSurfaceVariant)
+                            StatusPill("$ctrlTxLbl ${String.format(Locale.US, "%.1f", ca.pucchTxPwr)} dBm", MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             ca.txPwr?.let {
-                                StatusPill("${if (ca.puschTxPwr != null) "PUCCH" else "TX"} $it dBm", MaterialTheme.colorScheme.onSurfaceVariant)
+                                StatusPill("${if (ca.puschTxPwr != null) ctrlTxLbl else "TX"} $it dBm", MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

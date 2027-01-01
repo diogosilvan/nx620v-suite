@@ -863,6 +863,7 @@ fun NX620vApp(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = state.destination != Destination.ANATEL || drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,

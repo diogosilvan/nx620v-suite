@@ -41,7 +41,7 @@ func diff(path string, want, got any) []string {
 		for k := range g {
 			if _, has := w[k]; !has {
 				switch k {
-				case "tac_dec", "is_ulca", "ul_carrier_count", "ul_combo", "active_ul_bw_mhz", "ul_active", "power", "hw_sensors":
+				case "tac_dec", "is_ulca", "ul_carrier_count", "ul_combo", "active_ul_bw_mhz", "ul_active", "power", "hw_sensors", "pusch_tx_pwr", "pucch_tx_pwr", "ul_prb":
 					// Campos aditivos novos da suite Go (ausentes no backend Python v1).
 					continue
 				}
