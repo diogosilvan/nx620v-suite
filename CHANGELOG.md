@@ -4,6 +4,15 @@ Registro de todas as alterações relevantes do projeto **nx620v-suite**, organi
 
 ---
 
+## Próxima versão — Telefone em um programa só (componente 0.3.4)
+
+- **Um download em vez de dois:** o ramal, o VoLTE e o VoWiFi vêm no `mdd-phone`, com cerca de 15 MB no roteador. Antes eram 17 MB só com o VoLTE e 39 MB com os dois.
+- **O VoWiFi não é mais instalado à parte** na Web nem no Android; basta escolhê-lo em **Caminho das chamadas**.
+- **Quem já usa o telefone** continua com os programas antigos até tocar em **Atualizar**, que os troca e apaga.
+- **SMS:** um erro de leitura do modem só deixa de aparecer na caixa quando a linha usa o VoWiFi ou há SMS guardados dele.
+
+---
+
 ## v2.2.2 (2027-01-01) — Gestos do Mapa Anatel no Android, UL CA 4G Real, TxP 5G/4G/3G e Fallback Anti-403 do GitHub
 
 ### App Android (`android/`)
@@ -66,7 +75,7 @@ Registro de todas as alterações relevantes do projeto **nx620v-suite**, organi
 
 ### Painel (`nx-router/`, `web/`)
 - **Aba Telefone:** registra a linha do chip na operadora e a entrega como ramal SIP na rede local. VoLTE é o caminho recomendado; VoWiFi é uma reserva opcional. Não serve para emergências.
-- **Programas à parte (AGPL-3.0):** baixados do [nx620v-phone](https://github.com/diogosilvan/nx620v-phone) só com o aceite do usuário e conferidos por SHA-256.
+- **Programas à parte (AGPL-3.0):** baixados do [router-phone](https://github.com/diogosilvan/router-phone) só com o aceite do usuário e conferidos por SHA-256.
 - **Autorização por perfil:** cada eSIM ou chip precisa ser autorizado antes do primeiro registro.
 - **Baixa antes das trocas:** a linha encerra o registro antes de trocar eSIM, rede ou um perfil de configuração que mexa no rádio.
 - **SMS em uma caixa só:** modem e VoWiFi juntos na aba Comms, com escolha do caminho de envio e aviso de entrega.

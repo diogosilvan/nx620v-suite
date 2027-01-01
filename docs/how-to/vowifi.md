@@ -11,7 +11,7 @@ A aba **Telefone** registra a linha do seu chip na operadora, por VoLTE ou VoWiF
 ### Usar
 
 1. Defina um PIN em **Config.** Sem ele, a aba não deixa instalar nem ligar a linha.
-2. Na aba **Telefone**, leia os avisos, aceite a licença e toque em **Baixar e instalar**. Vêm o ramal e o VoLTE; o VoWiFi é opcional e instalado à parte.
+2. Na aba **Telefone**, leia os avisos, aceite a licença e toque em **Baixar e instalar**. Um programa só traz o ramal, o VoLTE e o VoWiFi: cerca de 6 MB para baixar e 15 MB no roteador.
 3. Ative **Linha ligada**, autorize o perfil do chip e espere o estado **Registrada**.
 4. Em **Conta para o telefone**, toque em **Mostrar** e copie os dados para o aplicativo SIP.
 5. No aplicativo, use UDP, sem criptografia de mídia, e ponha o G.722 no topo dos codecs.
@@ -38,14 +38,13 @@ A aba **Telefone** registra a linha do seu chip na operadora, por VoLTE ou VoWiF
 
 ### VoLTE ou VoWiFi
 
-**O VoLTE é o recomendado**, e o VoWiFi é a reserva, para quando o modem não registrar ou faltar sinal. Para tê-lo, toque em **Instalar o VoWiFi** e depois escolha-o em **Caminho das chamadas**. O aplicativo do celular não muda: mesmo servidor, usuário e senha.
+**O VoLTE é o recomendado**, e o VoWiFi é a reserva, para quando o modem não registrar ou faltar sinal. Para usá-lo, escolha-o em **Caminho das chamadas**. O aplicativo do celular não muda: mesmo servidor, usuário e senha.
 
 | | VoLTE (recomendado) | VoWiFi (reserva) |
 |---|---|---|
 | Caminho | rede móvel, pelo próprio modem | internet, por um túnel com a operadora |
 | Precisa de | sinal, e a operadora aceitar o modem | internet, e a operadora oferecer VoWiFi à linha |
 | SMS | ficam com o modem | recebe e envia |
-| Instalação | vem com o ramal | opcional, à parte |
 
 - **Só um por vez**, para a operadora não dividir as chamadas.
 - **No VoLTE**, o painel liga o IMS do modem enquanto a linha estiver ativa e depois o devolve ao que era. Se faltar energia, ele faz isso quando abrir de novo.
@@ -53,6 +52,8 @@ A aba **Telefone** registra a linha do seu chip na operadora, por VoLTE ou VoWiF
 - **Um telefone na porta analógica** pode tocar junto no VoLTE.
 - **Estado do VoLTE:** chamadas funcionaram com um telefone Android na Vivo e na rede 724-77. Na 724-02, uma chamada feita pelo Android funcionou com o componente 0.2.2; receber ainda não foi testado. O projeto dos programas também relata chamadas na 724-03 e na 724-10. Uso por várias horas ainda não foi testado.
 - **Estado do VoWiFi:** funcionou na Vivo; a rede 724-77 recusou a linha.
+- **Componente 0.3.4:** na Vivo, ligou e recebeu pelos dois caminhos, com áudio nos dois sentidos, em chamadas de 8 a 20 segundos. Nas outras redes, as chamadas acima foram feitas com versões anteriores.
+- **No VoWiFi, espere uns 5 segundos entre uma chamada e outra:** a operadora pode demorar a encerrar a anterior, e a seguinte dá ocupado.
 - **A troca não é automática:** se um caminho falhar, escolha o outro.
 
 ### VoLTE do modem e telefone analógico
@@ -92,7 +93,7 @@ It is **experimental** and not affiliated with the carrier. It has been tested o
 ### Using it
 
 1. Set a PIN in **Settings**. Without one, the tab will not install the component or turn the line on.
-2. In the **Phone** tab, read the notices, accept the license and tap **Download and install**. It brings the extension and VoLTE; VoWiFi is optional and installed separately.
+2. In the **Phone** tab, read the notices, accept the license and tap **Download and install**. A single program brings the extension, VoLTE and VoWiFi: about 6 MB to download and 15 MB on the router.
 3. Turn **Line on**, allow the SIM profile and wait for the **Registered** state.
 4. In **Phone account**, tap **Show** and copy the details into the SIP app.
 5. In the app, use UDP, no media encryption, and put G.722 first in the codec list.
@@ -119,14 +120,13 @@ It is **experimental** and not affiliated with the carrier. It has been tested o
 
 ### VoLTE or VoWiFi
 
-**VoLTE is the recommended path**, and VoWiFi is the backup, for when the modem does not register or there is no signal. To have it, tap **Install VoWiFi** and then choose it under **Path for the calls**. The phone app stays the same: same server, user and password.
+**VoLTE is the recommended path**, and VoWiFi is the backup, for when the modem does not register or there is no signal. To use it, choose it under **Path for the calls**. The phone app stays the same: same server, user and password.
 
 | | VoLTE (recommended) | VoWiFi (backup) |
 |---|---|---|
 | Path | mobile network, through the modem itself | internet, through a tunnel to the carrier |
 | Needs | signal, and a carrier that accepts the modem | internet, and a carrier that offers VoWiFi for the line |
 | SMS | stay with the modem | receives and sends |
-| Installation | comes with the extension | optional, separate |
 
 - **Only one at a time**, so the carrier does not split the calls.
 - **With VoLTE**, the panel turns the modem's IMS on while the line is active and then puts it back. After a power cut, it does so when it runs again.
@@ -134,6 +134,8 @@ It is **experimental** and not affiliated with the carrier. It has been tested o
 - **A phone on the analog port** may ring too with VoLTE.
 - **State of VoLTE:** calls worked with an Android phone on Vivo and on network 724-77. On 724-02, a call made from the Android phone worked with component 0.2.2; receiving one was not tested. The programs' project also reports calls on 724-03 and 724-10. Use for several hours has not been tested.
 - **State of VoWiFi:** it worked on Vivo; network 724-77 refused the line.
+- **Component 0.3.4:** on Vivo, it made and received calls over both paths, with audio in both directions, in calls of 8 to 20 seconds. On the other networks, the calls above were made with earlier versions.
+- **With VoWiFi, wait about 5 seconds between calls:** the carrier may take a while to end the previous one, and the next gets a busy signal.
 - **There is no automatic switch:** if one path fails, choose the other.
 
 ### Modem VoLTE and the analog phone

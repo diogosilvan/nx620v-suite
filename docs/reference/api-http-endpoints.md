@@ -111,14 +111,14 @@ Todas exigem o PIN, se houver um. O parâmetro `?lang=pt|en` escolhe o idioma da
 | `POST /api/telegram/import` | Traz o vínculo do `nx-bot` separado (`/data/nx-bot`) e o desliga. |
 | `DELETE /api/telegram` | Apaga o token e o vínculo. |
 | `GET /api/sms/inbox` | SMS do modem e do VoWiFi em uma lista só, com o caminho de cada um. |
-| `GET /api/vowifi/status` | Estado da linha, do caminho escolhido, do perfil do chip e dos pacotes instalados. |
+| `GET /api/vowifi/status` | Estado da linha, do caminho escolhido, do perfil do chip e do componente instalado. |
 | `GET /api/vowifi/account` | Dados do ramal para o aplicativo SIP, com a senha. |
 | `GET /api/vowifi/log` / `DELETE /api/vowifi/log` | Registro de eventos e chamadas, sem números; fica na memória. |
-| `POST /api/vowifi/install` | Baixa e instala um pacote (`part`: `phone` ou `vowifi`). Exige o aceite da licença. |
+| `POST /api/vowifi/install` | Baixa e instala o componente, com os dois caminhos. Exige o aceite da licença (`accept`). O campo `part`, de quando eram dois pacotes, ainda é aceito e não muda o que vem. |
 | `POST /api/vowifi/config` | Liga a linha e muda caminho, usuário, senha, porta, DDD, duração máxima e ligações internacionais (`international`). |
 | `POST /api/vowifi/profile` | Autoriza, bloqueia ou esquece um perfil do chip. |
 | `POST /api/vowifi/restart` / `GET /api/vowifi/license` | Reinicia a linha / textos das licenças instaladas. |
-| `DELETE /api/vowifi` | Remove um pacote (`part`) e, com `purge`, também os SMS do VoWiFi. |
+| `DELETE /api/vowifi` | Desliga a linha, remove o componente e, com `purge`, também os SMS do VoWiFi. Recusa `part=vowifi`, porque o VoWiFi não sai sozinho. |
 
 ## TLS, Auto-Atualizador e Boot Automático (`nx-acs`)
 

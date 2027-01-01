@@ -180,7 +180,7 @@ fun PhoneScreen(
     var logKind by remember { mutableStateOf("all") }
     var technical by remember { mutableStateOf(false) }
 
-    var activeDialog by remember { mutableStateOf<String?>(null) } // password, mode, ims, wifi, remove, removeWifi
+    var activeDialog by remember { mutableStateOf<String?>(null) } // password, mode, ims, remove
     var purgeSms by remember { mutableStateOf(false) }
 
     LaunchedEffect(installing, installed) {
@@ -287,32 +287,14 @@ fun PhoneScreen(
                                 )
                                 Text(
                                     text = when {
-                                        m == "volte" && !status.volteReady -> "O componente instalado não traz o VoLTE."
+                                        !ready -> "O componente instalado não traz este caminho."
                                         m == "volte" -> "Usa a rede da operadora direto, sem túnel. Precisa de sinal e de a operadora aceitar o VoLTE neste modem."
-                                        else -> "Para quando o VoLTE não registrar ou faltar sinal. É opcional, e poucas operadoras aceitam."
+                                        else -> "Para quando o VoLTE não registrar ou faltar sinal. Poucas operadoras aceitam."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!canUpdate && !status.wifiReady) {
-                            OutlinedButton(
-                                onClick = { activeDialog = "wifi" },
-                                enabled = !busy && !installing,
-                            ) { Text("Instalar o VoWiFi") }
-                        }
-                        if (status.wifiReady && volte) {
-                            TextButton(
-                                onClick = {
-                                    purgeSms = false
-                                    activeDialog = "removeWifi"
-                                },
-                                enabled = !busy && !installing,
-                            ) { Text("Remover o VoWiFi") }
                         }
                     }
 
@@ -463,15 +445,13 @@ fun PhoneScreen(
             item {
                 val title = when {
                     canUpdate -> "Versão ${status.available} disponível"
-                    installed -> "Instalar o VoWiFi (opcional)"
                     else -> "Instalar o componente"
                 }
                 SectionCard(title = title, icon = Icons.Filled.Download) {
                     Text(
                         text = when {
-                            status.wifiReady -> "Atualiza o ramal, o VoLTE e o VoWiFi: cerca de 16 MB para baixar."
-                            installed && !canUpdate -> "É uma reserva para o VoLTE: cerca de 9 MB para baixar e 22 MB no roteador."
-                            else -> "São programas separados do painel: o ramal e o VoLTE. Cerca de 7 MB para baixar e 17 MB no roteador."
+                            canUpdate -> "O ramal, o VoLTE e o VoWiFi agora vêm em um programa só. Cerca de 6 MB para baixar e 15 MB no roteador. A linha cai por cerca de um minuto."
+                            else -> "É um programa separado do painel, com o ramal, o VoLTE e o VoWiFi. Cerca de 6 MB para baixar e 15 MB no roteador."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -958,7 +938,9 @@ fun PhoneScreen(
                     if (otherMode == "volte") {
                         "A linha reinicia e uma chamada em andamento cai. O painel liga o VoLTE do modem enquanto a linha estiver ativa, e um telefone analógico ligado ao roteador pode tocar junto. Os dados do aplicativo não mudam."
                     } else {
-                        "A linha reinicia e uma chamada em andamento cai. O VoLTE do modem volta a ficar como estava antes."
+                        "A linha reinicia e uma chamada em andamento cai. O VoLTE do modem volta a ficar como estava antes.\n\n" +
+                            "• A operadora precisa oferecer VoWiFi para esta linha. Só funcionou com a Vivo até agora.\n" +
+                            "• Os SMS podem chegar por ele e aparecem na aba Comms junto com os do modem."
                     },
                 )
             },
@@ -986,36 +968,13 @@ fun PhoneScreen(
                 }) { Text("Entendi, ativar") }
             },
         )
-        "wifi" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Instalar o VoWiFi (opcional)") },
-            text = {
-                Text(
-                    "É uma reserva para o VoLTE: cerca de 9 MB para baixar e 22 MB no roteador. O caminho das chamadas não muda até você escolher.\n\n" +
-                        "• A operadora precisa oferecer VoWiFi para esta linha.\n" +
-                        "• Com a linha no VoWiFi, os SMS podem chegar por ele e aparecem na aba Comms junto com os do modem.\n" +
-                        "• Software livre sob licença GNU AGPL 3.0.",
-                )
-            },
-            dismissButton = { TextButton(onClick = { activeDialog = null }) { Text("Cancelar") } },
-            confirmButton = {
-                Button(onClick = {
-                    activeDialog = null
-                    vm.installPhone("vowifi")
-                }) { Text("Aceitar e instalar") }
-            },
-        )
-        "remove", "removeWifi" -> {
-            val removingWifi = activeDialog == "removeWifi"
+        "remove" -> {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
-                title = { Text(if (removingWifi) "Remover o VoWiFi" else "Remover componente") },
+                title = { Text("Remover componente") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (removingWifi) "Só os programas do VoWiFi são apagados. A linha por VoLTE continua."
-                            else "A linha é desligada e todos os programas, inclusive o VoWiFi, são apagados do roteador.",
-                        )
+                        Text("A linha é desligada, e o programa é apagado do roteador.")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = purgeSms, onCheckedChange = { purgeSms = it })
                             Text("Apagar também os SMS do VoWiFi", style = MaterialTheme.typography.bodySmall)
@@ -1028,8 +987,8 @@ fun PhoneScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         onClick = {
                             activeDialog = null
-                            if (!removingWifi) accepted = false
-                            vm.removePhone(part = if (removingWifi) "vowifi" else "phone", purge = purgeSms)
+                            accepted = false
+                            vm.removePhone(purge = purgeSms)
                         },
                     ) { Text("Remover") }
                 },
