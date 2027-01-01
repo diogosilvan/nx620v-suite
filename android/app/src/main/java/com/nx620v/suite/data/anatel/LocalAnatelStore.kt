@@ -13,6 +13,7 @@ import com.nx620v.suite.data.AnatelSite
 import com.nx620v.suite.data.AnatelStatus
 import com.nx620v.suite.data.AnatelSyncState
 import com.nx620v.suite.data.AnatelTechInfo
+import com.nx620v.suite.data.EstimatedTower
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -29,8 +30,16 @@ import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.round
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * 100% client-side Anatel Licenciamento + SEI cache for Android (zero NX620v CPU or flash usage).
@@ -145,6 +154,121 @@ class LocalAnatelStore(private val context: Context) :
             FROM sites WHERE station_id IN ($placeholders)
         """.trimIndent()
         readSites(sql, ids.map { it.toString() }.toTypedArray())
+    }
+
+    suspend fun estimateServingTowers(
+        userLat: Double,
+        userLon: Double,
+        operator: String,
+        tech: String,
+        band: String,
+        radiusKm: Double = 15.0,
+        taDistanceM: Double? = null,
+        beamMassiveMimo: Boolean = false,
+    ): List<EstimatedTower> = withContext(Dispatchers.IO) {
+        val cache = pinCache
+        if (cache.count == 0) return@withContext emptyList()
+
+        val techNorm = normalizeTechCode(tech)
+        var ids = cache.findCandidateIds(userLat, userLon, radiusKm, operator, techNorm, 150)
+        if (ids.isEmpty()) ids = cache.findCandidateIds(userLat, userLon, 40.0, operator, "", 150)
+        if (ids.isEmpty()) ids = cache.findCandidateIds(userLat, userLon, 40.0, "", "", 120)
+        if (ids.isEmpty()) return@withContext emptyList()
+
+        val sites = getSitesByIds(ids)
+        val bandNums = BAND_NUM_RE.findAll(band).map { it.value }.toSet()
+
+        val scored = sites.map { s ->
+            val distKm = haversineKm(userLat, userLon, s.lat, s.lon)
+            val distM = distKm * 1000.0
+            val brg = bearingDeg(userLat, userLon, s.lat, s.lon)
+            val towerToUser = bearingDeg(s.lat, s.lon, userLat, userLon)
+
+            var score = max(0.0, 60.0 - distKm * 4.0)
+            var matchedTech = false
+            var matchedBand = false
+            var matchedBandMassive = false
+            var bestAzDiff = 180.0
+            var bestBeamwidth = 65.0
+            var bestSectorAz: Double? = null
+
+            for (tc in s.techs) {
+                val okTech = techNorm.isEmpty() || tc.tech == techNorm
+                if (techNorm.isNotEmpty() && tc.tech == techNorm) matchedTech = true
+                if (okTech && bandNums.isNotEmpty()) {
+                    for (b in tc.bands) {
+                        var bandHit = false
+                        for (m in BAND_NUM_RE.findAll(b.band)) {
+                            if (m.value in bandNums) {
+                                matchedBand = true
+                                bandHit = true
+                            }
+                        }
+                        if (bandHit && b.rruInfo?.massive == true) matchedBandMassive = true
+                    }
+                }
+                if (okTech) {
+                    for (sec in tc.sectors) {
+                        val diff = angularDiffDeg(sec.azimuthDeg.toDouble(), towerToUser)
+                        if (diff < bestAzDiff) {
+                            bestAzDiff = diff
+                            bestSectorAz = sec.azimuthDeg.toDouble()
+                            bestBeamwidth = sec.beamwidthDeg?.takeIf { it > 0.0 } ?: 65.0
+                        }
+                    }
+                }
+            }
+            if (matchedTech) score += 20.0
+            if (matchedBand) score += 35.0
+
+            // Sector azimuth bonus (pointing toward user)
+            if (bestAzDiff < 180.0) {
+                val halfBw = bestBeamwidth / 2.0
+                if (bestAzDiff <= halfBw) {
+                    score += 25.0 * (1.0 - bestAzDiff / max(1.0, halfBw * 1.5))
+                } else if (bestAzDiff <= 90.0) {
+                    score += 8.0
+                }
+            }
+
+            // Timing Advance annulus scoring (primary metric whenever TA is available)
+            if (taDistanceM != null && taDistanceM >= 0.0) {
+                val errM = abs(distM - taDistanceM)
+                when {
+                    errM <= 120.0 -> score += 60.0
+                    errM <= 350.0 -> score += 30.0
+                    errM > 1500.0 -> score -= 25.0
+                }
+            }
+
+            // Beamforming CSI-RS Massive MIMO signature (>= 16 ports observed in 5G)
+            if (beamMassiveMimo) {
+                if (s.hasMassiveMimo) score += 20.0
+                if (matchedBandMassive) score += 5.0
+            }
+
+            score to EstimatedTower(
+                stationId = s.stationId,
+                entity = s.entity,
+                city = s.city,
+                uf = s.uf,
+                address = s.address,
+                lat = s.lat,
+                lon = s.lon,
+                distanceKm = round(distKm * 100.0) / 100.0,
+                bearingFromUser = round(brg * 10.0) / 10.0,
+                bestSectorAz = bestSectorAz,
+                bandsText = s.bandsText,
+                hasMassiveMimo = s.hasMassiveMimo,
+                matchedBand = matchedBand,
+                score = round(score * 10.0) / 10.0,
+                isSei = s.isSei,
+                seiUpgrade = s.seiUpgrade,
+                seiProtocol = s.seiProtocol,
+                seiDate = s.seiDate,
+            )
+        }
+        scored.sortedByDescending { it.first }.take(15).map { it.second }
     }
 
     suspend fun searchSites(
@@ -714,6 +838,46 @@ class LocalAnatelStore(private val context: Context) :
             return ViewportResult.Clusters(total, out)
         }
 
+        fun findCandidateIds(
+            lat: Double,
+            lon: Double,
+            radiusKm: Double,
+            operator: String,
+            tech: String,
+            limit: Int = 150,
+        ): List<Long> {
+            val dLat = radiusKm / 111.0
+            val dLon = radiusKm / (111.0 * max(0.2, abs(cos(lat * PI / 180.0))))
+            val minLat = (lat - dLat).toFloat()
+            val maxLat = (lat + dLat).toFloat()
+            val minLon = (lon - dLon).toFloat()
+            val maxLon = (lon + dLon).toFloat()
+            val opKey = normalizeOperatorKey(operator)
+            val opUp = operator.trim().uppercase(Locale.US)
+            val allowedEnt = if (opUp.isEmpty()) {
+                null
+            } else {
+                BooleanArray(entityNames.size) { i ->
+                    val ent = entityNames[i]
+                    normalizeOperatorKey(ent) == opKey || ent.uppercase(Locale.US).contains(opUp)
+                }
+            }
+            val reqTechBit = if (tech.isBlank()) 0 else TECH_BIT[normalizeTechCode(tech)] ?: 0
+            val scored = ArrayList<Pair<Double, Long>>(128)
+            for (i in 0 until count) {
+                val sLat = lats[i]
+                if (sLat < minLat || sLat > maxLat) continue
+                val sLon = lons[i]
+                if (sLon < minLon || sLon > maxLon) continue
+                if (allowedEnt != null && !allowedEnt[entityIds[i].toInt()]) continue
+                if (reqTechBit != 0 && (techMasks[i].toInt() and reqTechBit) == 0) continue
+                val dist = haversineKm(lat, lon, sLat.toDouble(), sLon.toDouble())
+                if (dist <= radiusKm) scored.add(dist to stationIds[i])
+            }
+            scored.sortBy { it.first }
+            return scored.take(limit).map { it.second }
+        }
+
         companion object {
             val EMPTY = PinCache(0, LongArray(0), FloatArray(0), FloatArray(0), ShortArray(0), ByteArray(0), LongArray(0), ByteArray(0), emptyArray(), emptyMap())
 
@@ -816,8 +980,66 @@ class LocalAnatelStore(private val context: Context) :
         private const val FLAG_MASSIVE = 1 shl 0
         private const val FLAG_SEI = 1 shl 1
         private const val FLAG_SEI_UPGRADE = 1 shl 2
+        private val BAND_NUM_RE = Regex("\\d+")
+        private val TIM_WORD_RE = Regex("\\bTIM\\b")
+        private val OI_WORD_RE = Regex("\\b(?:OI|TNL)\\b")
 
         fun foldAccentsLower(s: String): String =
             Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "").lowercase(Locale.ROOT)
+
+        fun normalizeTechCode(raw: String): String {
+            val u = raw.uppercase(Locale.US)
+            return when {
+                u.contains("5G") || u.contains("NR") -> "NR"
+                u.contains("4G") || u.contains("LTE") -> "LTE"
+                u.contains("3G") || u.contains("WCDMA") || u.contains("UMTS") || u.contains("HSPA") -> "WCDMA"
+                u.contains("2G") || u.contains("GSM") || u.contains("EDGE") -> "GSM"
+                u.contains("CDMA") -> "CDMA"
+                else -> ""
+            }
+        }
+
+        fun normalizeOperatorKey(name: String): String {
+            val u = name.trim().uppercase(Locale.US)
+            return when {
+                u.contains("TELEFONICA") || u.contains("VIVO") -> "VIVO"
+                u.contains("CLARO") || u.contains("NEXTEL") -> "CLARO"
+                TIM_WORD_RE.containsMatchIn(u) -> "TIM"
+                u.contains("BRISANET") -> "BRISANET"
+                u.contains("ALGAR") || u.contains("CTBC") -> "ALGAR"
+                u.contains("UNIFIQUE") -> "UNIFIQUE"
+                u.contains("LIGGA") || u.contains("COPEL") -> "LIGGA"
+                u.contains("IEZ") -> "IEZ"
+                u.contains("SERCOMTEL") -> "SERCOMTEL"
+                u.contains("SURF") -> "SURF"
+                OI_WORD_RE.containsMatchIn(u) -> "OI"
+                else -> u
+            }
+        }
+
+        fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6371.0
+            val p1 = lat1 * PI / 180.0
+            val p2 = lat2 * PI / 180.0
+            val dp = (lat2 - lat1) * PI / 180.0
+            val dl = (lon2 - lon1) * PI / 180.0
+            val a = sin(dp / 2.0).pow(2) + cos(p1) * cos(p2) * sin(dl / 2.0).pow(2)
+            return r * 2.0 * atan2(sqrt(a), sqrt(max(0.0, 1.0 - a)))
+        }
+
+        fun bearingDeg(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val p1 = lat1 * PI / 180.0
+            val p2 = lat2 * PI / 180.0
+            val dl = (lon2 - lon1) * PI / 180.0
+            val y = sin(dl) * cos(p2)
+            val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
+            return ((atan2(y, x) * 180.0 / PI) + 360.0) % 360.0
+        }
+
+        fun angularDiffDeg(a: Double, b: Double): Double {
+            var d = abs(a - b) % 360.0
+            if (d > 180.0) d = 360.0 - d
+            return d
+        }
     }
 }

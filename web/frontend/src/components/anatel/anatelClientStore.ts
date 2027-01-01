@@ -666,6 +666,7 @@ export async function estimateLocalServingTowers(
   band: string,
   radiusKm = 15,
   taDistanceM: number | null = null,
+  beamMassiveMimo = false,
 ) {
   const techNorm = normalizeTechCode(tech);
   // Progressive fallback so users always get useful candidates near their location.
@@ -686,6 +687,7 @@ export async function estimateLocalServingTowers(
     let score = Math.max(0, 60 - distKm * 4);
     let matchedTech = false;
     let matchedBand = false;
+    let matchedBandMassive = false;
     let bestAzDiff = 180;
     let bestBeamwidth = 65;
 
@@ -694,9 +696,14 @@ export async function estimateLocalServingTowers(
       if (techNorm && tc.tech === techNorm) matchedTech = true;
       if (okTech && bandNums.size) {
         for (const b of tc.bands || []) {
+          let bandHit = false;
           for (const n of b.band.match(/\d+/g) || []) {
-            if (bandNums.has(n)) matchedBand = true;
+            if (bandNums.has(n)) {
+              matchedBand = true;
+              bandHit = true;
+            }
           }
+          if (bandHit && b.rru_info?.massive) matchedBandMassive = true;
         }
       }
       if (okTech) {
@@ -728,6 +735,12 @@ export async function estimateLocalServingTowers(
       if (errM <= 120) score += 60;
       else if (errM <= 350) score += 30;
       else if (errM > 1500) score -= 25;
+    }
+
+    // Beamforming CSI-RS Massive MIMO signature (>= 16 ports observed in 5G)
+    if (beamMassiveMimo) {
+      if (s.has_massive_mimo) score += 20;
+      if (matchedBandMassive) score += 5;
     }
 
     return {

@@ -54,6 +54,7 @@ class AnatelMapLayer {
     private var currentZoom = 13.0
     private var sitesJson = EMPTY
     private var sectorsJson = EMPTY
+    private var taRingJson = EMPTY
     private var antennaJson = EMPTY
     private var estLinkJson = EMPTY
     private var selectedJson = EMPTY
@@ -87,6 +88,23 @@ class AnatelMapLayer {
                 PropertyFactory.lineColor(Expression.get("c")),
                 PropertyFactory.lineWidth(1.4f),
                 PropertyFactory.lineOpacity(0.70f),
+            ),
+        )
+
+        // 1b. Live Timing Advance (TA) distance ring around antenna
+        style.addSource(GeoJsonSource(SRC_TA_RING, taRingJson))
+        style.addLayer(
+            FillLayer(LYR_TA_FILL, SRC_TA_RING).withProperties(
+                PropertyFactory.fillColor(TA_RING_HEX),
+                PropertyFactory.fillOpacity(0.06f),
+            ),
+        )
+        style.addLayer(
+            LineLayer(LYR_TA_LINE, SRC_TA_RING).withProperties(
+                PropertyFactory.lineColor(TA_RING_HEX),
+                PropertyFactory.lineWidth(1.6f),
+                PropertyFactory.lineOpacity(0.78f),
+                PropertyFactory.lineDasharray(arrayOf(4f, 3f)),
             ),
         )
 
@@ -234,6 +252,32 @@ class AnatelMapLayer {
             EMPTY
         }
         (style?.getSource(SRC_ANTENNA) as? GeoJsonSource)?.setGeoJson(antennaJson)
+    }
+
+    fun setTaRing(style: Style?, lat: Double?, lon: Double?, radiusM: Double?) {
+        taRingJson = if (lat != null && lon != null && radiusM != null && radiusM > 0.0 && radiusM <= 120_000.0) {
+            buildCirclePolygonGeoJson(lat, lon, radiusM)
+        } else {
+            EMPTY
+        }
+        (style?.getSource(SRC_TA_RING) as? GeoJsonSource)?.setGeoJson(taRingJson)
+    }
+
+    private fun buildCirclePolygonGeoJson(lat: Double, lon: Double, radiusM: Double, steps: Int = 64): String {
+        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+        val dLat = radiusM / 111_195.0
+        val dLon = radiusM / (111_195.0 * cosLat)
+        val sb = StringBuilder(steps * 28 + 96)
+        sb.append("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[""")
+        for (i in 0..steps) {
+            if (i > 0) sb.append(',')
+            val ang = (2.0 * Math.PI * i) / steps
+            val pLon = lon + cos(ang) * dLon
+            val pLat = lat + sin(ang) * dLat
+            sb.append('[').append(pLon).append(',').append(pLat).append(']')
+        }
+        sb.append("""]]},"properties":{}}]}""")
+        return sb.toString()
     }
 
     fun setEstimatedLink(style: Style?, fromLat: Double?, fromLon: Double?, toLat: Double?, toLon: Double?) {
@@ -454,18 +498,22 @@ class AnatelMapLayer {
 
     companion object {
         const val SEI_ACCENT_HEX = "#F59E0B"
+        const val TA_RING_HEX = "#0EA5E9"
         private const val EMPTY = """{"type":"FeatureCollection","features":[]}"""
         private const val PIN_BMP_PX = 96
         private const val ICON_MIN_RADIUS = 6.2f
 
         private const val SRC_SITES = "anatel-sites"
         private const val SRC_SECTORS = "anatel-sectors"
+        private const val SRC_TA_RING = "anatel-ta-ring"
         private const val SRC_EST_LINK = "anatel-est-link"
         private const val SRC_SELECTED = "anatel-selected"
         private const val SRC_ANTENNA = "anatel-antenna"
 
         private const val LYR_SECTORS_FILL = "anatel-sectors-fill"
         private const val LYR_SECTORS_LINE = "anatel-sectors-line"
+        private const val LYR_TA_FILL = "anatel-ta-fill"
+        private const val LYR_TA_LINE = "anatel-ta-line"
         private const val LYR_EST_LINK_CASING = "anatel-est-link-casing"
         private const val LYR_EST_LINK = "anatel-est-link"
         private const val LYR_POINTS = "anatel-points"

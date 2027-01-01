@@ -32,6 +32,7 @@ import com.nx620v.suite.data.BeamformingSnapshot
 import com.nx620v.suite.data.ConfigProfileItem
 import com.nx620v.suite.data.DdnsStatus
 import com.nx620v.suite.data.EsimInfo
+import com.nx620v.suite.data.EstimatedTower
 import com.nx620v.suite.data.HardwareOverview
 import com.nx620v.suite.data.LanClientInfo
 import com.nx620v.suite.data.ModDistribution
@@ -78,6 +79,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlin.math.roundToInt
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
@@ -184,6 +186,12 @@ data class AppUiState(
     val anatelClusters: List<AnatelCluster> = emptyList(),
     val anatelInViewCount: Int = 0,
     val anatelBusy: Boolean = false,
+    val anatelEstimatedTowers: List<EstimatedTower> = emptyList(),
+    val anatelLiveTa: BeamformingSnapshot? = null,
+    val anatelAutoDiagTa: Boolean = true,
+    val anatelAutoEstimate: Boolean = true,
+    val anatelDiagMode: String = "off", // "off", "starting", "auto", "manual", "error"
+    val anatelForcingTa: Boolean = false,
     val antennaLat: String = "",
     val antennaLon: String = "",
     val rrcState: String = "",
@@ -2860,6 +2868,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // --- Boot-All Reapply, Quick Fan, RF Sessions & Mapa Anatel ---
 
     private var anatelSyncPollJob: Job? = null
+    private var anatelDiagJob: Job? = null
+    @Volatile
+    private var anatelDiagOwned: Boolean = false
 
     fun toggleAllBootReapply() {
         val next = !_state.value.telemetry.bootAll.allEnabled
@@ -3014,6 +3025,191 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun getAnatelSitesByIds(ids: List<Long>): List<AnatelSite> =
         localAnatelStore.getSitesByIds(ids)
+
+    fun setAnatelAutoDiagTa(enabled: Boolean) {
+        _state.update {
+            it.copy(
+                anatelAutoDiagTa = enabled,
+                anatelDiagMode = if (enabled) it.anatelDiagMode else "off",
+                anatelLiveTa = if (enabled) it.anatelLiveTa else null,
+            )
+        }
+        if (!enabled) stopAnatelAutoTa()
+    }
+
+    fun setAnatelAutoEstimate(enabled: Boolean) {
+        _state.update {
+            it.copy(
+                anatelAutoEstimate = enabled,
+                anatelEstimatedTowers = if (enabled) it.anatelEstimatedTowers else emptyList(),
+            )
+        }
+    }
+
+    suspend fun estimateAnatelServingTowers(
+        lat: Double,
+        lon: Double,
+        taDistanceM: Double? = null,
+    ): List<EstimatedTower> {
+        val tel = _state.value.telemetry
+        val srv = tel.serving
+        val op = srv?.operator.orEmpty()
+        val tech = srv?.ratName?.takeIf { it.isNotBlank() && it != "-" }
+            ?: tel.ratActiveName.takeIf { it.isNotBlank() && it != "-" }
+            ?: tel.techBadge
+        val band = srv?.band?.takeIf { it.isNotBlank() && it != "-" }
+            ?: tel.ca.rfBand.orEmpty()
+        val bf = _state.value.anatelLiveTa
+        val beamMassive = bf != null &&
+            bf.nrAvailable &&
+            (bf.csiCount10s > 0 || bf.precoder != null) &&
+            (bf.panel?.ports ?: 0) >= 16
+        val towers = localAnatelStore.estimateServingTowers(
+            userLat = lat,
+            userLon = lon,
+            operator = op,
+            tech = tech,
+            band = band,
+            radiusKm = 15.0,
+            taDistanceM = taDistanceM,
+            beamMassiveMimo = beamMassive,
+        )
+        _state.update { it.copy(anatelEstimatedTowers = towers) }
+        return towers
+    }
+
+    fun startAnatelAutoTa() {
+        if (!_state.value.anatelAutoDiagTa || !hasLocalNetworkAccess() || !_state.value.connected) return
+        if (anatelDiagJob?.isActive == true) return
+        anatelDiagJob = viewModelScope.launch {
+            _state.update { it.copy(anatelDiagMode = "starting") }
+            try {
+                val alreadyRunning = withContext(Dispatchers.IO) { remoteGateway.getDiagStreamRunning() }
+                if (alreadyRunning) {
+                    anatelDiagOwned = false
+                    _state.update { it.copy(anatelDiagMode = "manual") }
+                } else {
+                    withContext(Dispatchers.IO) { remoteGateway.setDiagStream(enabled = true, port = 10001) }
+                    anatelDiagOwned = true
+                    _state.update { it.copy(anatelDiagMode = "auto") }
+                }
+                while (true) {
+                    runCatchingNonCancel {
+                        withContext(Dispatchers.IO) { remoteGateway.getBeamforming(active = true) }
+                    }.onSuccess { snap ->
+                        val hasTa = snap.timingAdvance != null || snap.taDistanceM != null
+                        val hasBeam = snap.nrAvailable && (snap.csiCount10s > 0 || snap.precoder != null) && (snap.panel?.ports ?: 0) > 0
+                        if (hasTa || hasBeam || snap.taMacEvents > 0) {
+                            _state.update { cur ->
+                                val prev = cur.anatelLiveTa
+                                val merged = if (prev == null) {
+                                    snap
+                                } else {
+                                    snap.copy(
+                                        timingAdvance = snap.timingAdvance ?: prev.timingAdvance,
+                                        taDistanceM = snap.taDistanceM ?: prev.taDistanceM,
+                                        taSource = snap.taSource ?: prev.taSource,
+                                        taTech = snap.taTech ?: prev.taTech,
+                                        taScsKhz = snap.taScsKhz ?: prev.taScsKhz,
+                                        taUpdatedAt = snap.taUpdatedAt ?: prev.taUpdatedAt,
+                                        panel = if (hasBeam) snap.panel else prev.panel,
+                                        csiCount10s = if (hasBeam) snap.csiCount10s else prev.csiCount10s,
+                                        precoder = if (hasBeam) snap.precoder else prev.precoder,
+                                    )
+                                }
+                                cur.copy(anatelLiveTa = merged)
+                            }
+                        }
+                    }
+                    delay(2500L)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _state.update { it.copy(anatelDiagMode = "error") }
+            }
+        }
+    }
+
+    fun stopAnatelAutoTa() {
+        anatelDiagJob?.cancel()
+        anatelDiagJob = null
+        val owned = anatelDiagOwned
+        anatelDiagOwned = false
+        _state.update { it.copy(anatelDiagMode = "off") }
+        if (!hasLocalNetworkAccess() || !_state.value.connected) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { remoteGateway.stopBeamforming() }
+            if (owned) {
+                runCatching { remoteGateway.setDiagStream(enabled = false, port = 10001, ifNoClients = true) }
+            }
+        }
+    }
+
+    fun forceCaptureTaNow() {
+        if (_state.value.anatelForcingTa || !hasLocalNetworkAccess() || !_state.value.connected) return
+        viewModelScope.launch {
+            _state.update { it.copy(anatelForcingTa = true) }
+            var startedTempDiag = false
+            try {
+                val running = withContext(Dispatchers.IO) { remoteGateway.getDiagStreamRunning() }
+                if (!running) {
+                    withContext(Dispatchers.IO) { remoteGateway.setDiagStream(enabled = true, port = 10001) }
+                    if (_state.value.anatelAutoDiagTa) {
+                        anatelDiagOwned = true
+                        _state.update { it.copy(anatelDiagMode = "auto") }
+                    } else {
+                        startedTempDiag = true
+                    }
+                }
+                val prev = runCatchingNonCancel {
+                    withContext(Dispatchers.IO) { remoteGateway.getBeamforming(active = true) }
+                }.getOrNull()
+                val prevTs = prev?.taUpdatedAt ?: 0L
+
+                _state.update { it.copy(snackbarMessage = "Reconectando rádio celular (CFUN 4→1) para capturar RACH TA…") }
+                withContext(Dispatchers.IO) { remoteGateway.cycleRadio() }
+
+                var captured: BeamformingSnapshot? = null
+                for (attempt in 0 until 18) {
+                    delay(1200L)
+                    val snap = runCatchingNonCancel {
+                        withContext(Dispatchers.IO) { remoteGateway.getBeamforming(active = true) }
+                    }.getOrNull() ?: continue
+                    val curTs = snap.taUpdatedAt ?: 0L
+                    if ((snap.timingAdvance != null || snap.taDistanceM != null) && curTs > prevTs) {
+                        captured = snap
+                        break
+                    }
+                }
+                if (captured != null) {
+                    val distStr = captured.taDistanceM?.let { "${it.roundToInt()} m" } ?: "?"
+                    val srcStr = captured.taSource?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    _state.update {
+                        it.copy(
+                            anatelLiveTa = captured,
+                            snackbarMessage = "TA capturado: ${captured.timingAdvance ?: "?"} ($distStr)$srcStr",
+                        )
+                    }
+                    refreshTelemetryNow(includeExtraRf = false)
+                } else {
+                    _state.update {
+                        it.copy(snackbarMessage = "Reconexão concluída, mas o RACH TA ainda não foi recebido. Mantenha Auto TA ativo e tente novamente.")
+                    }
+                }
+            } catch (err: Throwable) {
+                _state.update { it.copy(snackbarMessage = "Falha ao obter TA: ${err.message ?: "erro desconhecido"}") }
+            } finally {
+                if (startedTempDiag) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { remoteGateway.stopBeamforming() }
+                        runCatching { remoteGateway.setDiagStream(enabled = false, port = 10001, ifNoClients = true) }
+                    }
+                }
+                _state.update { it.copy(anatelForcingTa = false) }
+            }
+        }
+    }
 
     fun saveAntennaCoordsAndSearch(lat: String, lon: String, radiusKm: Double = 10.0) {
         if (!hasLocalNetworkAccess()) return
@@ -4154,6 +4350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         wifi160PollJob?.cancel()
         netloadPollJob?.cancel()
         anatelSyncPollJob?.cancel()
+        anatelDiagJob?.cancel()
         otaDownloadJob?.cancel()
         otaCheckJob?.cancel()
         ssh.close()

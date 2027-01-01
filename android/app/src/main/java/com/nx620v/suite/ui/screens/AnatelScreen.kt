@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
@@ -46,9 +47,13 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -58,11 +63,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +96,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nx620v.suite.data.AnatelSite
+import com.nx620v.suite.data.EstimatedTower
 import com.nx620v.suite.ui.AppUiState
 import com.nx620v.suite.ui.MainViewModel
 import com.nx620v.suite.ui.components.StatusPill
@@ -104,6 +112,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val BR_UFS = listOf(
     "", "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG",
@@ -112,6 +121,53 @@ private val BR_UFS = listOf(
 )
 private val TECH_PRIORITY = listOf("NR", "LTE", "WCDMA", "GSM", "CDMA")
 private val SEI_AMBER = Color(0xFFF59E0B)
+private val TA_CYAN = Color(0xFF0EA5E9)
+
+private data class EffectiveTaInfo(
+    val ta: Int?,
+    val distanceM: Double?,
+    val source: String?,
+)
+
+private fun computeTaDistanceM(ta: Int?, directDistM: Double?, techRaw: String, scsKhz: Int?): Double? {
+    if (directDistM != null && directDistM.isFinite() && directDistM >= 0.0) return directDistM
+    if (ta == null || ta < 0) return null
+    val tech = techRaw.uppercase(Locale.US)
+    return when {
+        tech.contains("NR") || tech.contains("5G") -> {
+            if (ta > 4095) null else {
+                val scs = scsKhz ?: 30
+                val step = when {
+                    scs <= 15 -> 78.12
+                    scs <= 30 -> 39.06
+                    else -> 19.53
+                }
+                ta * step
+            }
+        }
+        tech.contains("LTE") || tech.contains("4G") -> if (ta <= 2047) ta * 78.12 else null
+        tech.contains("GSM") || tech.contains("2G") -> if (ta <= 63) ta * 553.85 else null
+        else -> null
+    }
+}
+
+private fun resolveEffectiveTa(state: AppUiState): EffectiveTaInfo {
+    val live = state.anatelLiveTa
+    val srv = state.telemetry.serving
+    val taVal = live?.timingAdvance ?: srv?.timingAdvance
+    val directDist = live?.taDistanceM ?: srv?.taDistanceM
+    val tech = live?.taTech?.takeIf { it.isNotBlank() }
+        ?: srv?.taTech?.takeIf { it.isNotBlank() }
+        ?: srv?.ratName?.takeIf { it.isNotBlank() && it != "-" }
+        ?: state.telemetry.ratActiveName
+    val scs = live?.taScsKhz ?: srv?.taScsKhz
+    val src = live?.taSource?.takeIf { it.isNotBlank() } ?: srv?.taSource?.takeIf { it.isNotBlank() }
+    return EffectiveTaInfo(
+        ta = taVal,
+        distanceM = computeTaDistanceM(taVal, directDist, tech, scs),
+        source = src,
+    )
+}
 
 private fun defaultTechFor(site: AnatelSite): String? {
     for (p in TECH_PRIORITY) {
@@ -150,9 +206,25 @@ fun AnatelScreen(
     var fltSeiOnly by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(AnatelMapStyle.VECTOR) }
 
-    // Sheets
+    // Sheets & dialogs
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSyncSheet by remember { mutableStateOf(false) }
+    var showTowersSheet by remember { mutableStateOf(false) }
+    var showForceTaConfirm by remember { mutableStateOf(false) }
+
+    val effectiveTa = remember(state.anatelLiveTa, state.telemetry.serving, state.telemetry.ratActiveName) {
+        resolveEffectiveTa(state)
+    }
+    val taDistanceM = effectiveTa.distanceM
+    val beamMassivePorts = remember(state.anatelLiveTa) {
+        val bf = state.anatelLiveTa
+        if (bf != null && bf.nrAvailable && (bf.csiCount10s > 0 || bf.precoder != null) && (bf.panel?.ports ?: 0) >= 16) {
+            bf.panel?.ports
+        } else null
+    }
+    val estimatedTowers = state.anatelEstimatedTowers
+    val latestTaDistanceM by rememberUpdatedState(taDistanceM)
+    val latestTopTower by rememberUpdatedState(estimatedTowers.firstOrNull())
 
     // Selected site card
     var openedSites by remember { mutableStateOf<List<AnatelSite>>(emptyList()) }
@@ -201,6 +273,35 @@ fun AnatelScreen(
 
     LaunchedEffect(state.connected) {
         if (state.connected) vm.refreshAnatelAll()
+    }
+
+    // Automatic MediaTek diag TA stream while viewing the Anatel map
+    DisposableEffect(state.anatelAutoDiagTa, state.connected) {
+        if (state.anatelAutoDiagTa && state.connected) {
+            vm.startAnatelAutoTa()
+        }
+        onDispose {
+            vm.stopAnatelAutoTa()
+        }
+    }
+
+    // Automatic local serving tower estimation when antenna coords, TA or serving cell change
+    LaunchedEffect(
+        state.anatelAutoEstimate,
+        st.totalSites,
+        state.antennaLat,
+        state.antennaLon,
+        taDistanceM,
+        beamMassivePorts,
+        state.telemetry.serving?.operator,
+        state.telemetry.serving?.ratName,
+        state.telemetry.serving?.band,
+        state.telemetry.ca.rfBand,
+    ) {
+        if (!state.anatelAutoEstimate || st.totalSites <= 0) return@LaunchedEffect
+        val aLat = state.antennaLat.toDoubleOrNull() ?: return@LaunchedEffect
+        val aLon = state.antennaLon.toDoubleOrNull() ?: return@LaunchedEffect
+        vm.estimateAnatelServingTowers(aLat, aLon, taDistanceM)
     }
 
     // MapView lifecycle
@@ -316,7 +417,11 @@ fun AnatelScreen(
             map.setStyle(AnatelMapLayer.buildStyle(mapStyle, latestIsDark)) { loaded ->
                 styleRef = loaded
                 layer.install(context, loaded, latestIsDark)
-                layer.setAntenna(loaded, state.antennaLat.toDoubleOrNull(), state.antennaLon.toDoubleOrNull())
+                val aLat = state.antennaLat.toDoubleOrNull()
+                val aLon = state.antennaLon.toDoubleOrNull()
+                layer.setAntenna(loaded, aLat, aLon)
+                layer.setTaRing(loaded, aLat, aLon, latestTaDistanceM)
+                layer.setEstimatedLink(loaded, aLat, aLon, latestTopTower?.lat, latestTopTower?.lon)
                 fetchViewport()
             }
         }
@@ -329,7 +434,11 @@ fun AnatelScreen(
         map.setStyle(AnatelMapLayer.buildStyle(mapStyle, isDark)) { loaded ->
             styleRef = loaded
             layer.install(context, loaded, isDark)
-            layer.setAntenna(loaded, state.antennaLat.toDoubleOrNull(), state.antennaLon.toDoubleOrNull())
+            val aLat = state.antennaLat.toDoubleOrNull()
+            val aLon = state.antennaLon.toDoubleOrNull()
+            layer.setAntenna(loaded, aLat, aLon)
+            layer.setTaRing(loaded, aLat, aLon, latestTaDistanceM)
+            layer.setEstimatedLink(loaded, aLat, aLon, latestTopTower?.lat, latestTopTower?.lon)
             layer.setFocus(loaded, latestSelectedSite, latestSelectedTech, map.cameraPosition.zoom)
             if (state.anatelClusters.isNotEmpty()) {
                 layer.setClusters(loaded, state.anatelClusters, map.cameraPosition.zoom)
@@ -356,13 +465,14 @@ fun AnatelScreen(
         }
     }
 
-    // Push antenna marker & estimated serving tower link
-    LaunchedEffect(styleRef, state.antennaLat, state.antennaLon, state.telemetry.estimatedTowers) {
+    // Push antenna marker, TA distance ring & estimated serving tower link
+    LaunchedEffect(styleRef, state.antennaLat, state.antennaLon, taDistanceM, estimatedTowers) {
         val s = styleRef ?: return@LaunchedEffect
         val aLat = state.antennaLat.toDoubleOrNull()
         val aLon = state.antennaLon.toDoubleOrNull()
         layer.setAntenna(s, aLat, aLon)
-        val topTw = state.telemetry.estimatedTowers.firstOrNull()
+        layer.setTaRing(s, aLat, aLon, taDistanceM)
+        val topTw = estimatedTowers.firstOrNull()
         layer.setEstimatedLink(s, aLat, aLon, topTw?.lat, topTw?.lon)
     }
 
@@ -410,13 +520,24 @@ fun AnatelScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
                     ) {
                         StatusPill("${st.totalSites} ERBs", MaterialTheme.colorScheme.primary)
                         if (st.seiSites > 0) {
                             StatusPill("${st.seiSites} SEI", SEI_AMBER)
                         }
-                        if (state.anatelInViewCount > 0) {
+                        if (effectiveTa.distanceM != null) {
+                            val taLabel = if (effectiveTa.ta != null) {
+                                "TA ${effectiveTa.ta} · ${effectiveTa.distanceM.roundToInt()} m"
+                            } else {
+                                "TA ~${effectiveTa.distanceM.roundToInt()} m"
+                            }
+                            StatusPill(taLabel, TA_CYAN)
+                        } else if (state.anatelDiagMode == "starting" || state.anatelDiagMode == "auto" || state.anatelDiagMode == "manual") {
+                            StatusPill("TA diag…", TA_CYAN)
+                        } else if (state.anatelInViewCount > 0) {
                             Text(
                                 text = "${state.anatelInViewCount} na área",
                                 style = MaterialTheme.typography.labelSmall,
@@ -427,6 +548,14 @@ fun AnatelScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(onClick = { showTowersSheet = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Filled.CellTower,
+                                contentDescription = "Torres prováveis",
+                                tint = if (estimatedTowers.isNotEmpty()) TA_CYAN else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                         IconButton(onClick = { showFilterSheet = true }, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 Icons.Filled.FilterList,
@@ -444,6 +573,77 @@ fun AnatelScreen(
                             )
                         }
                     }
+                }
+                // Compact TA & serving tower estimation quick controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AssistChip(
+                        onClick = {
+                            val aLat = state.antennaLat.toDoubleOrNull()
+                            val aLon = state.antennaLon.toDoubleOrNull()
+                            if (st.totalSites <= 0) {
+                                Toast.makeText(context, "Baixe a base Anatel primeiro", Toast.LENGTH_SHORT).show()
+                                showSyncSheet = true
+                            } else if (aLat == null || aLon == null) {
+                                Toast.makeText(context, "Segure no mapa para definir sua antena", Toast.LENGTH_SHORT).show()
+                            } else {
+                                scope.launch {
+                                    val found = vm.estimateAnatelServingTowers(aLat, aLon, taDistanceM)
+                                    val top = found.firstOrNull()
+                                    if (top != null) {
+                                        mapRef?.animateCamera(
+                                            CameraUpdateFactory.newLatLngZoom(LatLng(top.lat, top.lon), 14.5),
+                                            500,
+                                        )
+                                        showTowersSheet = true
+                                    } else {
+                                        Toast.makeText(context, "Nenhuma torre compatível encontrada na região", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.CellTower, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        label = {
+                            Text(
+                                text = if (estimatedTowers.isNotEmpty()) "Estimar (${estimatedTowers.size})" else "Estimar",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                    )
+                    AssistChip(
+                        onClick = { showForceTaConfirm = true },
+                        enabled = state.connected && !state.anatelForcingTa,
+                        leadingIcon = {
+                            if (state.anatelForcingTa) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(15.dp), tint = TA_CYAN)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = if (state.anatelForcingTa) "Capturando TA…" else "Obter TA",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                    )
+                    FilterChip(
+                        selected = state.anatelAutoDiagTa,
+                        onClick = { vm.setAnatelAutoDiagTa(!state.anatelAutoDiagTa) },
+                        label = { Text("Auto TA", style = MaterialTheme.typography.labelSmall) },
+                    )
+                    FilterChip(
+                        selected = state.anatelAutoEstimate,
+                        onClick = { vm.setAnatelAutoEstimate(!state.anatelAutoEstimate) },
+                        label = { Text("Auto estimar", style = MaterialTheme.typography.labelSmall) },
+                    )
                 }
                 if (st.sync.running) {
                     LinearProgressIndicator(
@@ -494,7 +694,7 @@ fun AnatelScreen(
             }
         }
 
-        // Floating collapsible AnatelSiteCard (ported from Efira)
+        // Floating collapsible AnatelSiteCard
         if (openedSites.isNotEmpty()) {
             Box(
                 modifier = Modifier
@@ -502,7 +702,7 @@ fun AnatelScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 12.dp),
             ) {
-                EfiraStyleSiteCard(
+                AnatelSiteCard(
                     sites = openedSites,
                     selectedStationId = selectedStationId,
                     selectedTech = selectedTech,
@@ -667,7 +867,7 @@ fun AnatelScreen(
                     Text(if (syncUf.isEmpty()) "Baixar Brasil completo (local)" else "Baixar UF $syncUf (local)")
                 }
                 if (st.totalSites > 0) {
-                    androidx.compose.material3.OutlinedButton(
+                    OutlinedButton(
                         onClick = { vm.clearLocalAnatel() },
                         enabled = !st.sync.running,
                         modifier = Modifier.fillMaxWidth(),
@@ -715,11 +915,240 @@ fun AnatelScreen(
             }
         }
     }
+
+    // Likely Serving Towers Bottom Sheet
+    if (showTowersSheet) {
+        ModalBottomSheet(onDismissRequest = { showTowersSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Torres Prováveis", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (effectiveTa.distanceM != null) {
+                        val taBadge = if (effectiveTa.ta != null) {
+                            "TA ${effectiveTa.ta} · ~${effectiveTa.distanceM.roundToInt()} m"
+                        } else {
+                            "TA ~${effectiveTa.distanceM.roundToInt()} m"
+                        }
+                        StatusPill(taBadge, TA_CYAN)
+                    }
+                }
+                val srv = state.telemetry.serving
+                val contextLine = listOfNotNull(
+                    srv?.operator?.takeIf { it.isNotBlank() && it != "-" },
+                    srv?.ratName?.takeIf { it.isNotBlank() && it != "-" } ?: state.telemetry.techBadge.takeIf { it.isNotBlank() },
+                    srv?.band?.takeIf { it.isNotBlank() && it != "-" } ?: state.telemetry.ca.rfBand?.takeIf { it.isNotBlank() },
+                    beamMassivePorts?.let { "mMIMO ${it}P" },
+                    effectiveTa.source?.takeIf { it.isNotBlank() }?.let { "fonte: $it" },
+                ).joinToString(" · ")
+                if (contextLine.isNotBlank()) {
+                    Text(
+                        text = contextLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (estimatedTowers.isEmpty()) {
+                    Text(
+                        text = when {
+                            st.totalSites <= 0 -> "Baixe a base Anatel para calcular as torres servindo sua antena."
+                            state.antennaLat.toDoubleOrNull() == null || state.antennaLon.toDoubleOrNull() == null ->
+                                "Segure no mapa (ou abra Sincronizar) para definir as coordenadas da sua antena."
+                            else -> "Nenhuma torre estimada ainda. Toque abaixo para calcular com base na célula atual."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            val aLat = state.antennaLat.toDoubleOrNull()
+                            val aLon = state.antennaLon.toDoubleOrNull()
+                            if (st.totalSites <= 0) {
+                                showTowersSheet = false
+                                showSyncSheet = true
+                            } else if (aLat != null && aLon != null) {
+                                scope.launch {
+                                    vm.estimateAnatelServingTowers(aLat, aLon, taDistanceM)
+                                }
+                            } else {
+                                Toast.makeText(context, "Defina as coordenadas da antena primeiro", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (st.totalSites <= 0) "Baixar base Anatel" else "Calcular torres prováveis")
+                    }
+                } else {
+                    estimatedTowers.forEachIndexed { idx, tw ->
+                        EstimatedTowerRow(
+                            rank = idx + 1,
+                            tower = tw,
+                            onClick = {
+                                showTowersSheet = false
+                                mapRef?.animateCamera(
+                                    CameraUpdateFactory.newLatLngZoom(LatLng(tw.lat, tw.lon), 15.0),
+                                    500,
+                                )
+                                scope.launch {
+                                    val resolved = vm.getAnatelSitesByIds(listOf(tw.stationId))
+                                    val site = resolved.firstOrNull()
+                                    if (site != null) {
+                                        openedSites = listOf(site)
+                                        selectedStationId = site.stationId
+                                        selectedTech = defaultTechFor(site)
+                                        cardCollapsed = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation dialog for Obter TA (CFUN 4 -> 1)
+    if (showForceTaConfirm) {
+        AlertDialog(
+            onDismissRequest = { showForceTaConfirm = false },
+            title = { Text("Obter Timing Advance agora?") },
+            text = {
+                Text(
+                    "O modem executará um ciclo rápido de rádio (CFUN 4 → 1) para forçar um novo RACH e capturar o Timing Advance da torre. A conexão móvel ficará offline por cerca de 3 a 5 segundos.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForceTaConfirm = false
+                        vm.forceCaptureTaNow()
+                    },
+                ) {
+                    Text("Capturar TA")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForceTaConfirm = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun EstimatedTowerRow(
+    rank: Int,
+    tower: EstimatedTower,
+    onClick: () -> Unit,
+) {
+    val opCol = remember(tower.entity) { Color(AndroidColor.parseColor(AnatelMapLayer.entityColorHex(tower.entity))) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (rank == 1) TA_CYAN.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "#$rank",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = if (rank == 1) TA_CYAN else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(Modifier.size(10.dp).clip(CircleShape).background(opCol))
+                Text(
+                    text = tower.entity,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusPill(
+                    text = String.format(Locale.US, "%.0f pts", tower.score),
+                    color = if (rank == 1) TA_CYAN else MaterialTheme.colorScheme.primary,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = buildString {
+                        append("#${tower.stationId}")
+                        if (tower.city.isNotBlank()) append(" · ${tower.city}/${tower.uf}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = String.format(Locale.US, "%.2f km · %.0f°", tower.distanceKm, tower.bearingFromUser),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (tower.bandsText.isNotBlank()) {
+                    Text(
+                        text = tower.bandsText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (tower.matchedBand) {
+                    StatusPill("Banda OK", MaterialTheme.colorScheme.primary)
+                }
+                if (tower.hasMassiveMimo) {
+                    StatusPill("mMIMO", MaterialTheme.colorScheme.tertiary)
+                }
+                if (tower.isSei) {
+                    StatusPill(if (tower.seiUpgrade) "SEI Up" else "SEI", SEI_AMBER)
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EfiraStyleSiteCard(
+private fun AnatelSiteCard(
     sites: List<AnatelSite>,
     selectedStationId: Long?,
     selectedTech: String?,

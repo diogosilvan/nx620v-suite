@@ -387,6 +387,8 @@ class NxRouterRemoteGateway(
             val cnt = (v as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
             rk to cnt
         }?.toMap().orEmpty()
+        val taSeen = o["ta_records_seen"] as? JsonObject
+        val taMacEvents = (taSeen?.get("0x9584") as? JsonPrimitive)?.intOrNull ?: 0
         return BeamformingSnapshot(
             running = (o["running"] as? JsonPrimitive)?.booleanOrNull ?: false,
             connected = (o["connected"] as? JsonPrimitive)?.booleanOrNull ?: false,
@@ -408,6 +410,13 @@ class NxRouterRemoteGateway(
             nrAvailable = (o["nr_available"] as? JsonPrimitive)?.booleanOrNull ?: true,
             held = (o["held"] as? JsonPrimitive)?.booleanOrNull ?: false,
             heldAgeSec = (o["held_age_sec"] as? JsonPrimitive)?.longOrNull,
+            timingAdvance = (o["timing_advance"] as? JsonPrimitive)?.intOrNull,
+            taDistanceM = (o["ta_distance_m"] as? JsonPrimitive)?.doubleOrNull,
+            taSource = (o["ta_source"] as? JsonPrimitive)?.contentOrNull,
+            taTech = (o["ta_tech"] as? JsonPrimitive)?.contentOrNull,
+            taScsKhz = (o["ta_scs_khz"] as? JsonPrimitive)?.intOrNull,
+            taUpdatedAt = (o["ta_updated_at"] as? JsonPrimitive)?.longOrNull,
+            taMacEvents = taMacEvents,
         )
     }
 
@@ -511,15 +520,24 @@ class NxRouterRemoteGateway(
         return NxRouterJsonMapper.parseHardware(buildJsonObject { put("privacy", privObj) }).privacy
     }
 
-    fun setDiagStream(enabled: Boolean, port: Int): DiagStreamStatus {
+    fun getDiagStreamRunning(): Boolean =
+        runCatching { (client.getJson("/api/suites/diag-stream", timeoutSec = 8L)["running"] as? JsonPrimitive)?.booleanOrNull ?: false }
+            .getOrDefault(false)
+
+    fun setDiagStream(enabled: Boolean, port: Int, ifNoClients: Boolean = false): DiagStreamStatus {
         val r = client.postJson(
             "/api/suites/diag-stream",
             buildJsonObject {
                 put("enabled", JsonPrimitive(enabled))
                 put("port", JsonPrimitive(port))
+                if (ifNoClients) put("if_no_clients", JsonPrimitive(true))
             },
         )
         return NxRouterJsonMapper.parseHardware(buildJsonObject { put("diag_stream", r) }).diagStream
+    }
+
+    fun cycleRadio() {
+        client.postJson("/api/radio/cycle", timeoutSec = 25L)
     }
 
     fun controlMobiledog(action: String): String {

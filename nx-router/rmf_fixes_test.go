@@ -78,6 +78,15 @@ func TestParseCAUlca4GMediaTekStatesAndTxPower(t *testing.T) {
 	if len(cs) != 2 || integer(cs[1]["pusch_tx_pwr"]) != 20 || cs[1]["pucch_tx_pwr"] != nil {
 		t.Fatalf("expected LTE SCC 1 pusch=20 pucch=nil, got %+v", cs[1])
 	}
+
+	// Em idle logo apos uma rajada UL, o T750 pode manter o ultimo pusch_tx_pwr (ex: 18 dBm) em cache
+	// na LTE SCC 1 mesmo com dl_state=1 e ul_prb=0 -> NAO deve permanecer travado como UL CA ativo.
+	rawIdleLatched := "+EDMFAPP: 6,4,\"LTE PCC\",3,395,1750,5,5,1,1,1,4,0,2,0,25,-15,4,1,11,0,4,255,255,255,255\n" +
+		"+EDMFAPP: 6,4,\"LTE SCC 1\",1,1,7,395,3350,5,5,0,0,0,0,0,0,0,0,-50,4,1,18,0,0,255,255,255,255\n"
+	caIdleLatched := parseCA(rawIdleLatched, "")
+	if boolean(caIdleLatched["is_ulca"]) {
+		t.Fatalf("expected is_ulca=false when LTE SCC 1 is idle with latched pusch=18 and ul_prb=0, got %+v", caIdleLatched)
+	}
 }
 
 func TestReadPowerTelemetrySysfs(t *testing.T) {

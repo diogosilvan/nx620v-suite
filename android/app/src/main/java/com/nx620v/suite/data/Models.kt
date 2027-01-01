@@ -29,6 +29,12 @@ data class CellInfo(
     val dlModName: String? = null,
     val dlMcs: Int? = null,
     val cqi: Int? = null,
+    val timingAdvance: Int? = null,
+    val taDistanceM: Double? = null,
+    val taSource: String? = null,
+    val taTech: String? = null,
+    val taScsKhz: Int? = null,
+    val taUpdatedAt: Long? = null,
 )
 
 data class CaCarrierInfo(
@@ -283,6 +289,10 @@ data class EstimatedTower(
     val hasMassiveMimo: Boolean = false,
     val matchedBand: Boolean = false,
     val score: Double = 0.0,
+    val isSei: Boolean = false,
+    val seiUpgrade: Boolean = false,
+    val seiProtocol: String = "",
+    val seiDate: String = "",
 )
 
 data class RfSessionInfo(
@@ -466,6 +476,13 @@ data class BeamformingSnapshot(
     val nrAvailable: Boolean = true,
     val held: Boolean = false,
     val heldAgeSec: Long? = null,
+    val timingAdvance: Int? = null,
+    val taDistanceM: Double? = null,
+    val taSource: String? = null,
+    val taTech: String? = null,
+    val taScsKhz: Int? = null,
+    val taUpdatedAt: Long? = null,
+    val taMacEvents: Int = 0,
 )
 
 data class SignalSample(

@@ -1,5 +1,6 @@
 package com.nx620v.suite.core
 
+import com.nx620v.suite.data.anatel.LocalAnatelStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -343,5 +344,37 @@ class NxRouterThinClientTest {
         assertEquals(1, wg.server.peers.size)
         assertEquals("Celular", wg.server.peers[0].name)
         assertTrue(wg.server.peers[0].online)
+    }
+
+    @Test
+    fun parseServingTaFieldsAndAnatelGeoMath() {
+        val raw = """
+        {
+          "ts": 1735000400.0,
+          "serving": {
+            "is_serving": true, "rat": 11, "rat_name": "NR", "operator": "TIM", "band": "n78",
+            "timing_advance": 19, "ta_distance_m": 742.14, "ta_source": "mtk_0x9584",
+            "ta_tech": "NR", "ta_scs_khz": 30, "ta_updated_at": 1735000399
+          }
+        }
+        """.trimIndent()
+        val snap = NxRouterJsonMapper.parseTelemetry(json.parseToJsonElement(raw).jsonObject)
+        val srv = snap.serving
+        assertNotNull(srv)
+        assertEquals(19, srv!!.timingAdvance)
+        assertEquals(742.14, srv.taDistanceM!!, 0.01)
+        assertEquals("mtk_0x9584", srv.taSource)
+        assertEquals("NR", srv.taTech)
+        assertEquals(30, srv.taScsKhz)
+        assertEquals(1735000399L, srv.taUpdatedAt)
+
+        assertEquals("VIVO", LocalAnatelStore.normalizeOperatorKey("TELEFONICA BRASIL S.A."))
+        assertEquals("CLARO", LocalAnatelStore.normalizeOperatorKey("Claro S.A."))
+        assertEquals("TIM", LocalAnatelStore.normalizeOperatorKey("TIM S A"))
+        assertEquals("NR", LocalAnatelStore.normalizeTechCode("5G NSA"))
+        assertEquals("LTE", LocalAnatelStore.normalizeTechCode("4G+ CA"))
+        assertEquals(20.0, LocalAnatelStore.angularDiffDeg(350.0, 10.0), 0.001)
+        assertEquals(90.0, LocalAnatelStore.bearingDeg(0.0, 0.0, 0.0, 1.0), 0.1)
+        assertEquals(111.19, LocalAnatelStore.haversineKm(0.0, 0.0, 1.0, 0.0), 0.2)
     }
 }

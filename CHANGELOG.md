@@ -4,12 +4,24 @@ Registro de todas as alterações relevantes do projeto **nx620v-suite**, organi
 
 ---
 
-## Próxima versão — Telefone em um programa só (componente 0.3.4)
+## v2.2.3 (2027-01-01) — Paridade 1:1 Anatel TA/Torres no Android, Bônus Massive MIMO via Beamforming, Telefone 0.3.4 Unificado e Refinamento 4G UL CA
 
-- **Um download em vez de dois:** o ramal, o VoLTE e o VoWiFi vêm no `mdd-phone`, com cerca de 15 MB no roteador. Antes eram 17 MB só com o VoLTE e 39 MB com os dois.
-- **O VoWiFi não é mais instalado à parte** na Web nem no Android; basta escolhê-lo em **Caminho das chamadas**.
-- **Quem já usa o telefone** continua com os programas antigos até tocar em **Atualizar**, que os troca e apaga.
-- **SMS:** um erro de leitura do modem só deixa de aparecer na caixa quando a linha usa o VoWiFi ou há SMS guardados dele.
+### Telefone — VoLTE e VoWiFi em um programa só (PR #11, componente 0.3.4)
+- **Um download em vez de dois:** o ramal, o VoLTE e o VoWiFi vêm no `mdd-phone` (`router-phone` 0.3.4), com cerca de 15 MB no roteador (antes 17 MB só VoLTE e 39 MB com ambos).
+- **Sem instalação separada do VoWiFi** na Web nem no Android; basta escolhê-lo em **Caminho das chamadas**.
+- **Atualização segura:** quem já usa o telefone continua com os binários antigos até tocar em **Atualizar**, que baixa, verifica SHA-256, substitui e remove os antigos.
+- **SMS:** um erro de leitura do modem só deixa de aparecer na caixa quando a linha usa VoWiFi ou há SMS guardados dele.
+
+### Mapa Anatel, Timing Advance & Beamforming (`android/`, `web/`)
+- **Paridade 1:1 no App Android (`LocalAnatelStore.kt`, `AnatelMapLayer.kt`, `AnatelScreen.kt`, `MainViewModel.kt`, `NxRouterJsonMapper.kt`, `NxRouterRemoteGateway.kt`):**
+  - Polling automático de Timing Advance (TA) via `diag-stream` com ciclo de vida seguro (`Auto TA`, desligamento com `if_no_clients: true` ao sair do mapa).
+  - Ação **Obter TA** com diálogo de confirmação (`POST /api/radio/cycle`, `CFUN 4→1`) para forçar RACH e capturar TA absoluto na hora.
+  - Anel geodésico tracejado de distância do TA (`#0EA5E9`) no mapa MapLibre Native e pill de status ao vivo no topo (`TA X · Y m`).
+  - Estimativa local de torres servidoras (mesmo algoritmo da Web: busca progressiva `15 km → 40 km`, pontuação por distância, tecnologia, banda, azimute do setor e anel de TA), controles **Estimar** / **Auto estimar**, linha tracejada até a torre mais provável e sheet interativo **Torres Prováveis**.
+- **Assinatura de Massive MIMO via Beamforming na busca de torres (Web & Android):** quando o stream CSI-RS em 5G confirma painel de `≥ 16` portas (`4x2`, `4x4`, `8x2`), estações licenciadas com `has_massive_mimo` recebem bônus na pontuação (+20, e +5 extra quando a RRU da banda servidora é Massive MIMO), ajudando a desempatar torres na mesma distância/TA sem penalizar estações SEI/pendentes.
+
+### Rádio (`nx-router/`)
+- **Refinamento do indicador 4G UL CA (`parse.go`):** remove a condição `pusch_tx_pwr != nil` da detecção de `LTE SCC` em UL CA, pois o MediaTek T750 mantém o último `pusch_tx_pwr` em cache após voltar para repouso (`dl_state=1, ul_prb=0`). Agora o indicador reflete apenas ativação real (`dl_state == 2` ou `ul_prb > 0`).
 
 ---
 

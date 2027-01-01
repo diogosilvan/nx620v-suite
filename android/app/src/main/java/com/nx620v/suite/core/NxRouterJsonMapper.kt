@@ -178,6 +178,12 @@ object NxRouterJsonMapper {
         dlModName = o.strNull("dl_mod_name"),
         dlMcs = o.intNull("dl_mcs"),
         cqi = o.intNull("cqi"),
+        timingAdvance = o.intNull("timing_advance"),
+        taDistanceM = o.dblNull("ta_distance_m"),
+        taSource = o.strNull("ta_source"),
+        taTech = o.strNull("ta_tech"),
+        taScsKhz = o.intNull("ta_scs_khz"),
+        taUpdatedAt = o.longNull("ta_updated_at"),
     )
 
     private fun parseCarrier(o: JsonObject): CaCarrierInfo = CaCarrierInfo(

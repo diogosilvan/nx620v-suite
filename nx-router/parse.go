@@ -498,8 +498,9 @@ func parseCA(rawCA, rawMeas string) M {
 		ulSt := integer(c["ul_state"])
 		dlSt := integer(c["dl_state"])
 		// No MediaTek T750 (AT+EDMFAPP=6,4), uma LTE SCC com UL CA configurado reporta ul_state=1 (boolean)
-		// e dl_state=2 quando a SCell e ativada pelo MAC CE (alem de ul_prb>0 / pusch_tx_pwr valido).
-		isUlAct := ulSt == 2 || (ulSt == 1 && !boolean(c["is_pcc"]) && (dlSt == 2 || integer(c["ul_prb"]) > 0 || c["pusch_tx_pwr"] != nil))
+		// e dl_state=2 quando a SCell e ativada pelo MAC CE (ou ul_prb>0 em transmissao UL ativa).
+		// Nao usar pusch_tx_pwr isoladamente pois o modem retem o ultimo valor em idle (dl_state=1, ul_prb=0).
+		isUlAct := ulSt == 2 || (ulSt == 1 && !boolean(c["is_pcc"]) && (dlSt == 2 || integer(c["ul_prb"]) > 0))
 		c["ul_active"] = isUlAct
 		if isUlAct {
 			ulActive = append(ulActive, c)

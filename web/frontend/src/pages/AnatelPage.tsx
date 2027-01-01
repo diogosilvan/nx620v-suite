@@ -98,6 +98,8 @@ interface LiveDiagTa {
   ta_source?: string | null;
   ta_tech?: string | null;
   ta_scs_khz?: number | null;
+  beam_ports?: number | null;
+  beam_massive_mimo?: boolean;
 }
 
 function readBoolPref(key: string, fallback: boolean): boolean {
@@ -351,8 +353,9 @@ export const AnatelPage: React.FC = () => {
     const op = telemetry?.serving?.operator || '';
     const tech = telemetry?.serving?.rat_name || telemetry?.rat_active_name || telemetry?.tech_badge || '';
     const band = telemetry?.serving?.band || '';
+    const beamMassive = Boolean(liveDiagTa?.beam_massive_mimo);
     let alive = true;
-    estimateLocalServingTowers(cache, refCoords.lat, refCoords.lon, op, tech, band, 15, taDistanceM).then((res) => {
+    estimateLocalServingTowers(cache, refCoords.lat, refCoords.lon, op, tech, band, 15, taDistanceM, beamMassive).then((res) => {
       if (alive) setLocalTowers(res);
     });
     return () => {
@@ -363,6 +366,7 @@ export const AnatelPage: React.FC = () => {
     localMeta,
     refCoords,
     taDistanceM,
+    liveDiagTa?.beam_massive_mimo,
     telemetry?.serving?.operator,
     telemetry?.serving?.rat_name,
     telemetry?.rat_active_name,
@@ -412,19 +416,31 @@ export const AnatelPage: React.FC = () => {
       if (!alive || document.visibilityState === 'hidden') return;
       try {
         const snap = await apiFetch<
-          LiveDiagTa & { connected?: boolean; ta_records_seen?: Record<string, number> }
+          LiveDiagTa & {
+            connected?: boolean;
+            ta_records_seen?: Record<string, number>;
+            panel?: { ports?: number | null } | null;
+            csi_count_10s?: number;
+            nr_available?: boolean;
+            precoder?: unknown;
+          }
         >('/api/radio/beamforming?active=true');
         if (!alive) return;
         const macCnt = Number(snap?.ta_records_seen?.['0x9584'] || 0);
         setDiagMacEvents(macCnt);
-        if (snap && (snap.timing_advance != null || snap.ta_distance_m != null)) {
-          setLiveDiagTa({
-            timing_advance: snap.timing_advance,
-            ta_distance_m: snap.ta_distance_m,
-            ta_source: snap.ta_source,
-            ta_tech: snap.ta_tech,
-            ta_scs_khz: snap.ta_scs_khz,
-          });
+        const ports = Number(snap?.panel?.ports || 0);
+        const hasCsi = Number(snap?.csi_count_10s || 0) > 0 || snap?.precoder != null;
+        const beamMassive = Boolean(snap?.nr_available !== false && hasCsi && ports >= 16);
+        if (snap && (snap.timing_advance != null || snap.ta_distance_m != null || beamMassive)) {
+          setLiveDiagTa((prev) => ({
+            timing_advance: snap.timing_advance ?? prev?.timing_advance ?? null,
+            ta_distance_m: snap.ta_distance_m ?? prev?.ta_distance_m ?? null,
+            ta_source: snap.ta_source ?? prev?.ta_source ?? null,
+            ta_tech: snap.ta_tech ?? prev?.ta_tech ?? null,
+            ta_scs_khz: snap.ta_scs_khz ?? prev?.ta_scs_khz ?? null,
+            beam_ports: ports > 0 ? ports : (prev?.beam_ports ?? null),
+            beam_massive_mimo: beamMassive || (snap.nr_available !== false && Boolean(prev?.beam_massive_mimo)),
+          }));
         }
       } catch {
         // ignore transient polling errors
@@ -1067,6 +1083,7 @@ export const AnatelPage: React.FC = () => {
         band,
         15,
         taDistanceM,
+        Boolean(liveDiagTa?.beam_massive_mimo),
       );
       setLocalTowers(towers);
     }
@@ -1077,7 +1094,7 @@ export const AnatelPage: React.FC = () => {
       return;
     }
     await openStationsByIds([Number(top.station_id)], 15.0);
-  }, [handleLocateMe, localTowers, notify, openStationsByIds, refCoords, t, taDistanceM, telemetry]);
+  }, [handleLocateMe, liveDiagTa?.beam_massive_mimo, localTowers, notify, openStationsByIds, refCoords, t, taDistanceM, telemetry]);
 
   /**
    * Forces a brief cellular radio cycle (AT+CFUN=4 -> 1) so the modem performs a fresh RACH
