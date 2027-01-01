@@ -183,7 +183,7 @@ fun WireguardScreen(
     var cliBlockV6 by remember { mutableStateOf(true) }
     var cliForceDns by remember { mutableStateOf(true) }
     var cliKillSwitch by remember { mutableStateOf(false) }
-    var cliRequireInternet by remember { mutableStateOf(false) }
+    var cliRequireInternet by remember { mutableStateOf(true) }
 
     fun openNewClientDialog() {
         cliEditId = null
@@ -194,7 +194,7 @@ fun WireguardScreen(
         cliBlockV6 = true
         cliForceDns = true
         cliKillSwitch = false
-        cliRequireInternet = false
+        cliRequireInternet = true
         showClientDialog = true
     }
 

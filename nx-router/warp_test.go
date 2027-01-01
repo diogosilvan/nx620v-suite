@@ -87,4 +87,7 @@ func TestEnrollWarpAndProfileCreation(t *testing.T) {
 	if len(wg.cfg.ClientProfiles) != 1 {
 		t.Fatalf("esperava 1 perfil cliente salvo, obteve %d", len(wg.cfg.ClientProfiles))
 	}
+	if !wg.cfg.ClientProfiles[0].RequireTunnelInternet {
+		t.Fatalf("perfil WARP deve ativar RequireTunnelInternet (Auto-Fallback) por padrao")
+	}
 }

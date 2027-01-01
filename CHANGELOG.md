@@ -4,6 +4,22 @@ Registro de todas as alterações relevantes do projeto **nx620v-suite**, organi
 
 ---
 
+## v2.2.1 (2027-01-01) — Correção de Blackhole IPv6 no WireGuard/WARP, Handover CLAT e Novo Mapa Anatel Vetorial + Timing Advance (TA)
+
+### WireGuard, Cloudflare WARP & CLAT (`nx-router/`, `web/`, `android/`)
+- **Proteção contra ausência de NAT66 no kernel do NX620v (`wireguard.go`):** detecta em tempo real se a tabela `ip6tables -t nat` existe no kernel; em kernels sem NAT66, nunca cria `ip -6 rule ... table 51820` (evitando blackhole de todo o IPv6 da LAN, DNS IPv6 do roteador, DuckDNS e CLAT em perfis dual-stack como Cloudflare WARP). Quando o bloqueio de vazamento IPv6 estiver ativo, aplica `NX_WG_V6LEAK` + `NX_WG_V6DNS`; quando desativado, mantém o IPv6 nativo pela WAN. Mesmo em kernels com NAT66, restringe a regra de policy routing a `iif br0` com `NX_WG_FWD6`/`NX_WG_NAT6`.
+- **Auto-Fallback (`require_tunnel_internet`) ativado por padrão (`wireguard.go`, `warp.go`, Web & Android):** novos perfis WireGuard Cliente e pareamentos Cloudflare WARP agora iniciam com verificação de saúde do túnel habilitada por padrão, impedindo perda de internet na LAN caso o handshake falhe ou o túnel caia.
+- **Re-resolução de endpoint IPv4/IPv6 e rebind automático (`wireguard.go`):** seleciona resolução IPv6 quando a WAN é IPv6-only e reconfigura o endpoint a cada 3 falhas consecutivas do monitor de saúde para recuperar de trocas de interface `ccmni*`.
+- **Limpeza de rotas IPv6 obsoletas após handover de PDN (`clat.go`):** detecta interfaces `ccmni*` com endereço global ativo e remove rotas padrão IPv6 órfãs (`metric 256`) deixadas por interfaces antigas durante transições de PDN.
+
+### Mapa Anatel Vetorial, Sincronização no Cliente & Timing Advance (PR #10 — `@amorim`)
+- **Mapa Anatel vetorial com MapLibre (Web & Android):** substitui Leaflet por **MapLibre GL JS v6** (Web) e **MapLibre Native** (Android) com estilos vetoriais OpenFreeMap (claro/escuro), satélite e OSM, pins compostos por operadora, sites pendentes/expansão **SEI** (`SEIX1`), pétalas de setor em foco, animações suaves de clusters/pins, busca por cidade/`#station_id`/SEI e cartão flutuante animado (`AnatelSiteCard`).
+- **Sincronização e armazenamento 100% no cliente:** move a descompressão XZ, decodificação `ANATEL1`/`SEIX1`, armazenamento (**IndexedDB** na Web e **SQLite** local no Android), clustering e estimativa de torre servidora para os clientes, reduzindo uso de CPU e flash NAND no NX620v (`nx-router` atua apenas como pass-through leve em `/api/anatel/cache/*` e remove as antigas tabelas `anatel_*`).
+- **Timing Advance (TA) 5G NR & 4G LTE em tempo real (`beamforming.go`, `diaghub.go`):** decodifica registros/eventos ICD MediaTek T750 (`0x9006`, `0x7006`, `0x9506`, `0x9581`, `0x9584`, `0x7581`) com cálculo de distância consciente de SCS, anel de distância TA no mapa, botão **Obter TA Agora** (`AT+CFUN=4 → 1`), ciclo automático de `diag-stream` na página Anatel e preservação de filtros `kind=0`/`kind=1` no `DiagHub`.
+- **UX & correções:** geolocalização com opção para abrir via HTTPS do roteador, toque longo (550 ms) no mobile para definir posição, correção de `Referrer-Policy` (`strict-origin-when-cross-origin`) para tiles OSM e ajuste de `borderRadius` global no tema M3.
+
+---
+
 ## v2.2.0 (2027-01-01) — 464XLAT/CLAT Nativo, Beamforming 5G NR + PUSCH/PUCCH, DiagHub Multiplex, Cloudflare WARP, Clientes LAN Unificados e SMS 5G SA
 
 ### Rede, CLAT & WireGuard (`nx-router/`, `web/`, `android/`)

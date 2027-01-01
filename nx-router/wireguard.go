@@ -232,6 +232,10 @@ type WireGuard struct {
 	probeFn             func(localIPv4, dnsCSV string) bool
 	healthInterval      time.Duration
 	healthInitialDelay  time.Duration
+
+	// Deteccao em cache de suporte a NAT66 (ip6tables -t nat) no kernel
+	nat66Checked   bool
+	nat66Supported bool
 }
 
 func (w *WireGuard) SetDDNSHooks(domainFn func() string, summaryFn func() M) {
@@ -837,6 +841,10 @@ func (w *WireGuard) buildServerUAPILocked() (string, error) {
 }
 
 func resolveEndpointIP(ep string) string {
+	return resolveEndpointIPForWAN(ep, false)
+}
+
+func resolveEndpointIPForWAN(ep string, preferV6 bool) string {
 	host, port, err := net.SplitHostPort(ep)
 	if err != nil {
 		return ep
@@ -848,6 +856,13 @@ func resolveEndpointIP(ep string) string {
 	if err != nil || len(ips) == 0 {
 		return ep
 	}
+	if preferV6 {
+		for _, ip := range ips {
+			if ip.To4() == nil {
+				return net.JoinHostPort(ip.String(), port)
+			}
+		}
+	}
 	// Prefer IPv4 quando disponivel para evitar blackhole em redes sem IPv6
 	for _, ip := range ips {
 		if v4 := ip.To4(); v4 != nil {
@@ -857,7 +872,36 @@ func resolveEndpointIP(ep string) string {
 	return net.JoinHostPort(ips[0].String(), port)
 }
 
-func (w *WireGuard) buildClientUAPILocked() (string, error) {
+// hasIPv6NAT verifica (com cache) se o kernel suporta NAT66 (ip6tables -t nat).
+// No NX620v o modulo ip6table_nat nao existe: rotear LAN/roteador IPv6 via wg0 sem NAT66
+// causa blackhole total de IPv6 na LAN e derruba DNS IPv6 da operadora.
+func (w *WireGuard) hasIPv6NAT() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hasIPv6NATLocked()
+}
+
+func (w *WireGuard) hasIPv6NATLocked() bool {
+	if w.nat66Checked {
+		return w.nat66Supported
+	}
+	supported := false
+	if w.sh != nil {
+		out, err := w.sh.Run("if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L POSTROUTING >/dev/null 2>&1; then echo NAT66=1; else echo NAT66=0; fi", 4*time.Second)
+		if err != nil {
+			// Nao faz cache em erro transitorio/timeout para poder reavaliar quando o shell/kernel responder.
+			return false
+		}
+		if strings.Contains(out, "NAT66=1") {
+			supported = true
+		}
+	}
+	w.nat66Checked = true
+	w.nat66Supported = supported
+	return supported
+}
+
+func (w *WireGuard) buildClientUAPILocked(preferV6 ...bool) (string, error) {
 	c := w.cfg.Client
 	privHex, err := wgKeyToHex(c.PrivateKey)
 	if err != nil {
@@ -881,7 +925,8 @@ func (w *WireGuard) buildClientUAPILocked() (string, error) {
 			fmt.Fprintf(&sb, "preshared_key=%s\n", pskHex)
 		}
 	}
-	fmt.Fprintf(&sb, "endpoint=%s\n", resolveEndpointIP(c.Endpoint))
+	useV6 := len(preferV6) > 0 && preferV6[0]
+	fmt.Fprintf(&sb, "endpoint=%s\n", resolveEndpointIPForWAN(c.Endpoint, useV6))
 	if c.PersistentKeepalive > 0 {
 		fmt.Fprintf(&sb, "persistent_keepalive_interval=%d\n", c.PersistentKeepalive)
 	}
@@ -900,6 +945,7 @@ func (w *WireGuard) cleanupNetRules() {
 	cmd := fmt.Sprintf(`export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 while ip rule del not fwmark %d table %d 2>/dev/null; do :; done
 while ip -6 rule del not fwmark %d table %d 2>/dev/null; do :; done
+while ip -6 rule del iif br0 not fwmark %d table %d 2>/dev/null; do :; done
 while ip rule del lookup main pref 100 2>/dev/null; do :; done
 while ip rule del table %d pref 190 2>/dev/null; do :; done
 ip route flush table %d 2>/dev/null || true
@@ -927,12 +973,16 @@ if command -v ip6tables >/dev/null 2>&1; then
   while ip6tables -D FORWARD -j NX_WG_FWD6 2>/dev/null; do :; done
   while ip6tables -D FORWARD -j NX_WG_V6LEAK 2>/dev/null; do :; done
   while ip6tables -t mangle -D FORWARD -j NX_WG_MANGLE6 2>/dev/null; do :; done
+  if ip6tables -t nat -L POSTROUTING >/dev/null 2>&1; then
+    while ip6tables -t nat -D POSTROUTING -j NX_WG_NAT6 2>/dev/null; do :; done
+    ip6tables -t nat -F NX_WG_NAT6 2>/dev/null || true; ip6tables -t nat -X NX_WG_NAT6 2>/dev/null || true
+  fi
   ip6tables -F NX_WG_IN6 2>/dev/null || true; ip6tables -X NX_WG_IN6 2>/dev/null || true
   ip6tables -F NX_WG_V6DNS 2>/dev/null || true; ip6tables -X NX_WG_V6DNS 2>/dev/null || true
   ip6tables -F NX_WG_FWD6 2>/dev/null || true; ip6tables -X NX_WG_FWD6 2>/dev/null || true
   ip6tables -F NX_WG_V6LEAK 2>/dev/null || true; ip6tables -X NX_WG_V6LEAK 2>/dev/null || true
   ip6tables -t mangle -F NX_WG_MANGLE6 2>/dev/null || true; ip6tables -t mangle -X NX_WG_MANGLE6 2>/dev/null || true
-fi`, wgFwMark, wgRouteTable, wgFwMark, wgRouteTable, wgRouteTable, wgRouteTable, wgRouteTable)
+fi`, wgFwMark, wgRouteTable, wgFwMark, wgRouteTable, wgFwMark, wgRouteTable, wgRouteTable, wgRouteTable, wgRouteTable)
 	_, _ = w.sh.Run(cmd, 8*time.Second)
 }
 
@@ -1064,12 +1114,17 @@ func (w *WireGuard) applyClientNetLocked(mtu int, wan WGWanInfo) error {
 			}
 		}
 	}
+	canNAT66 := w.hasIPv6NATLocked()
+	effectiveTunnelV6 := hasFullV6 && c.AddressV6 != "" && canNAT66
+
+	// Garante que nenhuma regra IPv6 obsoleta permaneca na tabela de policy routing.
+	fmt.Fprintf(&sb, "while ip -6 rule del not fwmark %d table %d 2>/dev/null; do :; done\n", wgFwMark, wgRouteTable)
+
 	if hasFullV4 {
 		// Policy routing: mantem LAN (main pref 100), sonda de origem wg0 (pref 190) e pacotes UDP do proprio WireGuard (fwmark) fora do tunel.
 		fmt.Fprintf(&sb, "ip route replace default dev %s table %d\n", wgIfaceName, wgRouteTable)
-		if wan.LanCIDR != "" {
-			fmt.Fprintf(&sb, "ip rule add to %s lookup main pref 100 2>/dev/null || true\n", shArg(wan.LanCIDR))
-		}
+		lanCIDR := or(wan.LanCIDR, "192.168.1.0/24")
+		fmt.Fprintf(&sb, "ip rule add to %s lookup main pref 100 2>/dev/null || true\n", shArg(lanCIDR))
 		if ip4, _, err := net.ParseCIDR(c.AddressV4); err == nil && ip4.To4() != nil {
 			fmt.Fprintf(&sb, "ip rule add from %s/32 table %d pref 190 2>/dev/null || true\n", shArg(ip4.To4().String()), wgRouteTable)
 		}
@@ -1077,10 +1132,22 @@ func (w *WireGuard) applyClientNetLocked(mtu int, wan WGWanInfo) error {
 			fmt.Fprintf(&sb, "ip rule add not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
 		}
 	}
-	if hasFullV6 && c.AddressV6 != "" {
+	if effectiveTunnelV6 {
+		// Somente tunela LAN IPv6 quando o kernel suporta NAT66 (ip6table_nat) e restrito a iif br0
+		// para nunca sequestrar DNS IPv6 / CLAT / DDNS locais do roteador.
 		fmt.Fprintf(&sb, "ip -6 route replace default dev %s table %d 2>/dev/null || true\n", wgIfaceName, wgRouteTable)
+		fmt.Fprintf(&sb, `if command -v ip6tables >/dev/null 2>&1 && ip6tables -t nat -L POSTROUTING >/dev/null 2>&1; then
+  ip6tables -N NX_WG_FWD6 2>/dev/null || ip6tables -F NX_WG_FWD6
+  ip6tables -A NX_WG_FWD6 -i br0 -o %s -j ACCEPT
+  ip6tables -A NX_WG_FWD6 -i %s -o br0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ip6tables -C FORWARD -j NX_WG_FWD6 2>/dev/null || ip6tables -I FORWARD 1 -j NX_WG_FWD6
+  ip6tables -t nat -N NX_WG_NAT6 2>/dev/null || ip6tables -t nat -F NX_WG_NAT6
+  ip6tables -t nat -A NX_WG_NAT6 -o %s -j MASQUERADE
+  ip6tables -t nat -C POSTROUTING -j NX_WG_NAT6 2>/dev/null || ip6tables -t nat -I POSTROUTING 1 -j NX_WG_NAT6
+fi
+`, wgIfaceName, wgIfaceName, wgIfaceName)
 		if !clientEffectiveRequireTunnelInternet(c) {
-			fmt.Fprintf(&sb, "ip -6 rule add not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
+			fmt.Fprintf(&sb, "ip -6 rule add iif br0 not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
 		}
 	}
 
@@ -1101,7 +1168,7 @@ fi
 
 	// Quando health-check esta ativo, DNS/V6LEAK/pref 200 so entram quando o tunel confirmar internet.
 	if !clientEffectiveRequireTunnelInternet(c) {
-		appendClientRoutingExtras(&sb, c, hasFullV4, hasFullV6)
+		appendClientRoutingExtras(&sb, c, hasFullV4, effectiveTunnelV6)
 	}
 
 	if out, err := w.sh.Run(sb.String(), 10*time.Second); err != nil {
@@ -1136,10 +1203,10 @@ fi
 `, wgIfaceName, wgIfaceName, wgIfaceName)
 	}
 
-	// Anti-IPv6 Leak: quando o perfil Cliente e IPv4-only, rejeita encaminhamento IPv6 da LAN para a WAN
-	// (Happy Eyeballs cai instantaneamente para IPv4 no tunel) sem mexer no modem/APN e sem bloquear o endpoint UDP do proprio wg0.
-	hasTunnelV6 := hasFullV6 && c.AddressV6 != ""
-	if hasFullV4 && !hasTunnelV6 && clientEffectiveBlockIPv6Leak(c) {
+	// Anti-IPv6 Leak: quando a LAN nao tunela IPv6 via wg0 (perfil IPv4-only ou kernel sem NAT66),
+	// rejeita encaminhamento IPv6 da LAN para a WAN se solicitado (Happy Eyeballs cai instantaneamente
+	// para IPv4 no tunel) sem mexer no modem/APN e sem bloquear o endpoint UDP do proprio wg0.
+	if hasFullV4 && !hasFullV6 && clientEffectiveBlockIPv6Leak(c) {
 		fmt.Fprintf(sb, `if command -v ip6tables >/dev/null 2>&1; then
   insmod /lib/modules/kmdir/kernel/net/ipv6/netfilter/ip6t_REJECT.ko 2>/dev/null || true
   ip6tables -N NX_WG_V6LEAK 2>/dev/null || ip6tables -F NX_WG_V6LEAK
@@ -1162,22 +1229,22 @@ func (w *WireGuard) setClientTunnelRouting(c WGClientConfig, enable bool) error 
 		return nil
 	}
 	hasFullV4 := clientHasFullV4(c)
-	hasFullV6 := clientHasTunnelV6(c) && strings.Contains(c.AllowedIPs, "::/0")
+	effectiveTunnelV6 := clientHasTunnelV6(c) && strings.Contains(c.AllowedIPs, "::/0") && w.hasIPv6NAT()
 	var sb strings.Builder
 	sb.WriteString("export PATH=/sbin:/usr/sbin:/bin:/usr/bin\n")
+	fmt.Fprintf(&sb, "while ip -6 rule del not fwmark %d table %d 2>/dev/null; do :; done\n", wgFwMark, wgRouteTable)
+	fmt.Fprintf(&sb, "while ip -6 rule del iif br0 not fwmark %d table %d 2>/dev/null; do :; done\n", wgFwMark, wgRouteTable)
 	if enable {
 		if hasFullV4 {
 			fmt.Fprintf(&sb, "ip rule del not fwmark %d table %d 2>/dev/null || true\n", wgFwMark, wgRouteTable)
 			fmt.Fprintf(&sb, "ip rule add not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
 		}
-		if hasFullV6 {
-			fmt.Fprintf(&sb, "ip -6 rule del not fwmark %d table %d 2>/dev/null || true\n", wgFwMark, wgRouteTable)
-			fmt.Fprintf(&sb, "ip -6 rule add not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
+		if effectiveTunnelV6 {
+			fmt.Fprintf(&sb, "ip -6 rule add iif br0 not fwmark %d table %d pref 200 2>/dev/null || true\n", wgFwMark, wgRouteTable)
 		}
-		appendClientRoutingExtras(&sb, c, hasFullV4, hasFullV6)
+		appendClientRoutingExtras(&sb, c, hasFullV4, effectiveTunnelV6)
 	} else {
 		fmt.Fprintf(&sb, `while ip rule del not fwmark %d table %d 2>/dev/null; do :; done
-while ip -6 rule del not fwmark %d table %d 2>/dev/null; do :; done
 if command -v iptables >/dev/null 2>&1; then
   while iptables -t nat -D PREROUTING -j NX_WG_DNS 2>/dev/null; do :; done
   iptables -t nat -F NX_WG_DNS 2>/dev/null || true
@@ -1188,7 +1255,7 @@ if command -v ip6tables >/dev/null 2>&1; then
   ip6tables -F NX_WG_V6DNS 2>/dev/null || true
   ip6tables -F NX_WG_V6LEAK 2>/dev/null || true
 fi
-`, wgFwMark, wgRouteTable, wgFwMark, wgRouteTable)
+`, wgFwMark, wgRouteTable)
 	}
 	_, err := w.sh.Run(sb.String(), 6*time.Second)
 	return err
@@ -1293,6 +1360,7 @@ func (w *WireGuard) startHealthMonitorLocked(c WGClientConfig) {
 				fails := w.tunnelHealthFails
 				wasActive := w.tunnelRoutingActive
 				cfgCopy := w.cfg.Client
+				shouldRebind := fails%3 == 0
 				if wasActive && fails >= 3 {
 					w.tunnelRoutingActive = false
 					w.tunnelHealth = "fallback"
@@ -1305,6 +1373,19 @@ func (w *WireGuard) startHealthMonitorLocked(c WGClientConfig) {
 				} else {
 					if !wasActive && w.tunnelHealth != "fallback" {
 						w.tunnelHealth = "probing"
+					}
+					w.mu.Unlock()
+				}
+				// A cada 3 falhas seguidas (ex.: troca de interface ccmni ou IPv6 da operadora),
+				// reaplica o peer UAPI para limpar o IP de origem sticky e re-resolver o endpoint.
+				if shouldRebind {
+					wan := w.detectWAN()
+					preferV6 := wan.IPv4 == "" && wan.IPv6 != ""
+					w.mu.Lock()
+					if w.healthStop == stop && w.active && w.activeMode == "client" && w.cfg.ActiveClientID == profileID {
+						if uapi, err := w.buildClientUAPILocked(preferV6); err == nil {
+							_ = w.eng.Reconfigure(uapi)
+						}
 					}
 					w.mu.Unlock()
 				}
@@ -1419,12 +1500,12 @@ func (w *WireGuard) startClientLocked() error {
 	if w.cfg.Client.PrivateKey == "" || w.cfg.Client.PeerPublicKey == "" || w.cfg.Client.Endpoint == "" {
 		return bad("Configure/importe um perfil WireGuard cliente válido antes de conectar.")
 	}
-	uapi, err := w.buildClientUAPILocked()
-	if err != nil {
-		return err
-	}
 	wan := w.detectWAN()
 	if err := checkLanConflictV4(w.cfg.Client.AddressV4, wan.LanCIDR); err != nil {
+		return err
+	}
+	uapi, err := w.buildClientUAPILocked(wan.IPv4 == "" && wan.IPv6 != "")
+	if err != nil {
 		return err
 	}
 	mtu := w.effectiveMTU(w.cfg.Client.MTU, wan)
@@ -1732,7 +1813,7 @@ func (w *WireGuard) Status() M {
 			"tunnel_routing_active":   active && activeMode == "client" && (tunnelRoutingActive || !clientEffectiveRequireTunnelInternet(cfg.Client)),
 			"tunnel_health_failures":  tunnelHealthFails,
 			"tunnel_last_ok_at":       tunnelLastOkAt,
-			"v6_leak_blocked":         active && activeMode == "client" && (tunnelRoutingActive || !clientEffectiveRequireTunnelInternet(cfg.Client)) && clientHasFullV4(cfg.Client) && !clientHasTunnelV6(cfg.Client) && clientEffectiveBlockIPv6Leak(cfg.Client),
+			"v6_leak_blocked":         active && activeMode == "client" && (tunnelRoutingActive || !clientEffectiveRequireTunnelInternet(cfg.Client)) && clientHasFullV4(cfg.Client) && !(clientHasTunnelV6(cfg.Client) && w.hasIPv6NAT()) && clientEffectiveBlockIPv6Leak(cfg.Client),
 			"dns_forced":              active && activeMode == "client" && (tunnelRoutingActive || !clientEffectiveRequireTunnelInternet(cfg.Client)) && clientHasFullV4(cfg.Client) && clientEffectiveForceTunnelDNS(cfg.Client) && firstIPv4FromList(cfg.Client.DNS) != "",
 			"rx_bytes":             cliRt.RxBytes,
 			"tx_bytes":             cliRt.TxBytes,
@@ -2247,6 +2328,9 @@ func (w *WireGuard) AddClientProfile(q wgClientConfigReq) (M, error) {
 	if c.ForceTunnelDNS == nil {
 		v := clientHasFullV4(c) && firstIPv4FromList(c.DNS) != ""
 		c.ForceTunnelDNS = &v
+	}
+	if q.RequireTunnelInternet == nil && !c.KillSwitch && clientHasFullV4(c) {
+		c.RequireTunnelInternet = true
 	}
 	w.cfg.ClientProfiles = append(w.cfg.ClientProfiles, c)
 	shouldConnect := (q.Connect != nil && *q.Connect) || (q.Enabled != nil && *q.Enabled)

@@ -46,10 +46,11 @@ type clatDataplane interface {
 }
 
 type clatWANInfo struct {
-	HasNativeV4      bool
-	MissingV6Default bool
-	V6Iface          string
-	V6Addr           netip.Addr
+	HasNativeV4          bool
+	MissingV6Default     bool
+	StaleV6DefaultIfaces []string
+	V6Iface              string
+	V6Addr               netip.Addr
 }
 
 type ClatService struct {
@@ -255,6 +256,15 @@ func (c *ClatService) Reconcile(ctx context.Context) {
 	copy(p64[:8], clatV6Bytes[:8])
 	prefix64Str := netip.AddrFrom16(p64).String() + "/64"
 
+	// Remove rotas backup IPv6 (metric 256) obsoletas em interfaces ccmni que perderam o IPv6 global.
+	if len(wan.StaleV6DefaultIfaces) > 0 && c.sh != nil {
+		var delSb strings.Builder
+		for _, stale := range wan.StaleV6DefaultIfaces {
+			fmt.Fprintf(&delSb, "ip -6 route del default dev %s metric 256 2>/dev/null || true\n", stale)
+		}
+		_, _ = c.sh.Run(delSb.String(), 4*time.Second)
+	}
+
 	// Auto-recupera a rota default IPv6 se o firmware/RA da operadora a derrubar enquanto ccmni* segue com IPv6 global.
 	if wan.MissingV6Default && wan.V6Iface != "" && c.sh != nil {
 		if _, err := c.sh.Run(fmt.Sprintf("ip -6 route replace default dev %s metric 256 2>/dev/null || true", wan.V6Iface), 5*time.Second); err == nil {
@@ -379,25 +389,44 @@ func (c *ClatService) detectWANReal() clatWANInfo {
 			break
 		}
 	}
-	v6DefIface := ""
-	for _, m := range reClatV6Default.FindAllStringSubmatch(parts[1], -1) {
-		if strings.HasPrefix(m[1], "ccmni") {
-			v6DefIface = m[1]
-			break
-		}
-	}
+	// 1. Mapeia primeiro todas as interfaces ccmni* que realmente possuem IPv6 global unicast ativo.
+	v6ByIface := map[string]netip.Addr{}
+	var v6Order []string
 	for _, m := range reClatV6Global.FindAllStringSubmatch(parts[2], -1) {
 		iface, ipStr := m[1], m[2]
-		if v6DefIface != "" && iface != v6DefIface {
+		if _, exists := v6ByIface[iface]; exists {
 			continue
 		}
 		if addr, err := netip.ParseAddr(ipStr); err == nil && addr.Is6() && addr.IsGlobalUnicast() {
-			info.V6Iface = iface
-			info.V6Addr = addr
-			break
+			v6ByIface[iface] = addr
+			v6Order = append(v6Order, iface)
 		}
 	}
-	if info.V6Iface != "" && v6DefIface == "" {
+
+	// 2. Identifica qual ccmni* tem rota default IPv6 valida (e detecta rotas backup obsoletas).
+	v6DefIface := ""
+	staleSeen := map[string]bool{}
+	for _, m := range reClatV6Default.FindAllStringSubmatch(parts[1], -1) {
+		dev := m[1]
+		if !strings.HasPrefix(dev, "ccmni") {
+			continue
+		}
+		if _, alive := v6ByIface[dev]; alive {
+			if v6DefIface == "" {
+				v6DefIface = dev
+			}
+		} else if !staleSeen[dev] {
+			staleSeen[dev] = true
+			info.StaleV6DefaultIfaces = append(info.StaleV6DefaultIfaces, dev)
+		}
+	}
+
+	if v6DefIface != "" {
+		info.V6Iface = v6DefIface
+		info.V6Addr = v6ByIface[v6DefIface]
+	} else if len(v6Order) > 0 {
+		info.V6Iface = v6Order[0]
+		info.V6Addr = v6ByIface[v6Order[0]]
 		info.MissingV6Default = true
 	}
 	return info
@@ -497,6 +526,9 @@ ip link set dev %[1]s mtu %[2]d txqueuelen 1000 up
 ip -4 addr replace %[3]s/32 dev %[1]s
 ip -4 route replace default dev %[1]s src %[3]s metric 200
 ip -6 route replace %[4]s/128 dev %[1]s
+for d in ccmni0 ccmni1 ccmni2 ccmni3 ccmni4 ccmni5; do
+  [ "$d" = "%[6]s" ] || ip -6 route del default dev "$d" metric 256 2>/dev/null || true
+done
 ip -6 route replace default dev %[6]s metric 256 2>/dev/null || true
 
 iptables -N NX_CLAT_FWD 2>/dev/null || iptables -F NX_CLAT_FWD

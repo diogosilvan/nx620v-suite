@@ -248,7 +248,7 @@ export const WireguardPage: React.FC = () => {
   const [cliBlockV6, setCliBlockV6] = useState(true);
   const [cliForceDns, setCliForceDns] = useState(true);
   const [cliKillSwitch, setCliKillSwitch] = useState(false);
-  const [cliRequireInternet, setCliRequireInternet] = useState(false);
+  const [cliRequireInternet, setCliRequireInternet] = useState(true);
 
   // Cloudflare WARP pairing dialog state
   const [warpOpen, setWarpOpen] = useState(false);
@@ -441,7 +441,7 @@ export const WireguardPage: React.FC = () => {
     setCliBlockV6(true);
     setCliForceDns(true);
     setCliKillSwitch(false);
-    setCliRequireInternet(false);
+    setCliRequireInternet(true);
     setCliDialogOpen(true);
   };
 

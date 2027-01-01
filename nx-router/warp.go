@@ -200,10 +200,14 @@ PersistentKeepalive = 25
 	}
 
 	connect := q.Connect
+	reqInternet := true
+	blockV6 := q.IPv4Only
 	st, err := w.AddClientProfile(wgClientConfigReq{
-		Name:    &name,
-		Conf:    &conf,
-		Connect: &connect,
+		Name:                  &name,
+		Conf:                  &conf,
+		Connect:               &connect,
+		BlockIPv6Leak:         &blockV6,
+		RequireTunnelInternet: &reqInternet,
 	})
 	if err != nil {
 		return nil, err

@@ -342,3 +342,74 @@ func TestWireGuardMultiClientProfilesAndAntiLeak(t *testing.T) {
 		t.Fatalf("perfil cliente nao persistiu em wireguard.json")
 	}
 }
+
+func TestWireGuardClientNoIPv6BlackholeWithoutNAT66(t *testing.T) {
+	sh := &wgMockShell{}
+	dir := t.TempDir()
+	st, err := openStore(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWireGuard(sh, st, dir)
+	w.eng = &ddnsFakeWGEngine{}
+	w.healthInitialDelay = 10 * time.Millisecond
+	w.healthInterval = 20 * time.Millisecond
+	w.probeFn = func(_, _ string) bool { return true }
+
+	priv, _, _ := wgGenerateKeyPair()
+	_, pub, _ := wgGenerateKeyPair()
+	// Perfil dual-stack estilo Cloudflare WARP (com AddressV6 e ::/0), sem NAT66 no kernel
+	confWarp := "[Interface]\nPrivateKey = " + priv + "\nAddress = 172.16.0.2/32, 2606:4700:110:8a36::2/128\nDNS = 1.1.1.1, 2606:4700:4700::1111\nMTU = 1280\n\n[Peer]\nPublicKey = " + pub + "\nEndpoint = [2606:4700:d0::a29f:c003]:2408\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"
+	name := "WARP Test"
+	connTrue := true
+	res, err := w.AddClientProfile(wgClientConfigReq{
+		Name:    &name,
+		Conf:    &confWarp,
+		Connect: &connTrue,
+	})
+	if err != nil {
+		t.Fatalf("AddClientProfile falhou: %v", err)
+	}
+	defer w.Stop()
+
+	// Novo perfil cliente sem Kill-Switch deve ativar Auto-Fallback por padrao
+	cliMap := res["client"].(M)
+	if cliMap["require_tunnel_internet"] != true {
+		t.Fatalf("esperava require_tunnel_internet=true por padrao, obteve %v", cliMap["require_tunnel_internet"])
+	}
+
+	// Aguarda health-check confirmar o tunel e ativar setClientTunnelRouting(true)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if w.Status()["client"].(M)["tunnel_routing_active"] == true {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	joined := strings.Join(sh.cmds, "\n")
+	if strings.Contains(joined, "ip -6 rule add") {
+		t.Fatalf("NUNCA deve instalar 'ip -6 rule add' sem suporte a NAT66 (blackhole de IPv6/DNS):\n%s", joined)
+	}
+	if !strings.Contains(joined, "ip rule add not fwmark 51820 table 51820 pref 200") {
+		t.Fatalf("esperava policy routing IPv4 (pref 200) ativo apos health-check ok:\n%s", joined)
+	}
+
+	// Habilitar BlockIPv6Leak explicitamente no perfil dual-stack sem NAT66 deve aplicar NX_WG_V6LEAK
+	id := res["profile_id"].(string)
+	blockTrue := true
+	reqFalse := false
+	sh.cmds = nil
+	if _, err := w.UpdateClientProfile(id, wgClientConfigReq{
+		BlockIPv6Leak:         &blockTrue,
+		RequireTunnelInternet: &reqFalse,
+	}); err != nil {
+		t.Fatalf("UpdateClientProfile falhou: %v", err)
+	}
+	joined2 := strings.Join(sh.cmds, "\n")
+	if strings.Contains(joined2, "ip -6 rule add") {
+		t.Fatalf("ainda sem NAT66 nao pode emitir 'ip -6 rule add':\n%s", joined2)
+	}
+	if !strings.Contains(joined2, "NX_WG_V6LEAK") {
+		t.Fatalf("esperava NX_WG_V6LEAK quando BlockIPv6Leak=true sem NAT66:\n%s", joined2)
+	}
+}

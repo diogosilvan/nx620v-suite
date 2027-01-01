@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -300,6 +301,34 @@ func TestClatServiceLifecycleAndPrefixRotation(t *testing.T) {
 		t.Fatal("expected inactive in mode=off")
 	}
 	_ = time.Second
+}
+
+type fakeClatHandoverShell struct {
+	cmds []string
+	out  string
+}
+
+func (f *fakeClatHandoverShell) Run(script string, _ time.Duration) (string, error) {
+	f.cmds = append(f.cmds, script)
+	if strings.Contains(script, "__SEP__") {
+		return f.out, nil
+	}
+	return "", nil
+}
+
+func TestClatDetectWANHandoverCleansStaleBackupRoute(t *testing.T) {
+	// Simula modem trocando PDN de ccmni3 -> ccmni1 enquanto sobrou rota backup obsoleta em ccmni3.
+	sh := &fakeClatHandoverShell{
+		out: "\n__SEP__\ndefault dev ccmni3 metric 256 pref medium\n__SEP__\n11: ccmni1    inet6 2804:18:908:96bf::1/64 scope global\n",
+	}
+	c := NewClatService(sh, nil, nil)
+	wan := c.detectWANReal()
+	if wan.V6Iface != "ccmni1" || !wan.MissingV6Default {
+		t.Fatalf("esperava handover para ccmni1 com MissingV6Default=true, obteve %+v", wan)
+	}
+	if len(wan.StaleV6DefaultIfaces) != 1 || wan.StaleV6DefaultIfaces[0] != "ccmni3" {
+		t.Fatalf("esperava ccmni3 marcada como rota backup obsoleta, obteve %+v", wan.StaleV6DefaultIfaces)
+	}
 }
 
 func BenchmarkClatTranslate1500(b *testing.B) {
